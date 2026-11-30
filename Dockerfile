@@ -25,7 +25,7 @@ ENV PIP_NO_CACHE_DIR=1 \
 
 WORKDIR /build
 RUN python3 -m venv /opt/venv
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN /opt/venv/bin/python -m pip install . \
     && /opt/venv/bin/minikv --version

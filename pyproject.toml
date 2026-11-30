@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,9 @@ dynamic = ["version"]
 description = "A lightweight, Redis-inspired in-memory key-value database written in pure Python."
 readme = "README.md"
 requires-python = ">=3.12"
-authors = [{ name = "Your Name" }]
+authors = [{ name = "mertcnkksy" }]
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["key-value", "database", "redis", "resp", "asyncio", "in-memory", "cache"]
 classifiers = [
     "Development Status :: 3 - Alpha",

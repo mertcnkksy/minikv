@@ -1,6 +1,6 @@
 # MiniKV
 
-[![CI](https://github.com/<your-username>/minikv/actions/workflows/ci.yml/badge.svg)](https://github.com/<your-username>/minikv/actions/workflows/ci.yml)
+[![CI](https://github.com/mertcnkksy/minikv/actions/workflows/ci.yml/badge.svg)](https://github.com/mertcnkksy/minikv/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)
 ![Dependencies](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen)
@@ -40,7 +40,7 @@ core with clean module boundaries, full type hints, and a thorough test suite.
 ## Installation
 
 ```bash
-git clone https://github.com/<your-username>/minikv.git
+git clone https://github.com/mertcnkksy/minikv.git
 cd minikv
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -75,7 +75,7 @@ docker run -d -p 6380:6380 minikv --save ""     # purely in memory
 ```
 
 Tagged releases are published to the GitHub Container Registry by CI:
-`docker pull ghcr.io/<your-username>/minikv:latest`.
+`docker pull ghcr.io/mertcnkksy/minikv:latest`.
 
 ### From source
 
@@ -601,6 +601,10 @@ for release history.
 - Python's GIL means background threads share the CPU with the event loop.
 - The group-commit `fsync` runs on the event-loop thread, so all clients pause while it runs, as in
   Redis. With a very slow disk, `everysec` remains the better trade-off.
+
+## License
+
+MiniKV is released under the [MIT License](LICENSE).
 
 ## Contributing
 

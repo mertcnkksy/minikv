@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- CI: the Docker smoke test expected `TTL` to return exactly `3600` right after
+  `SET ... EX 3600`. On slower GitHub runners more than half a second passed between the
+  two `docker exec` calls, so `TTL` correctly rounded to `3599` and the job failed. The
+  check now accepts 3590–3600.
+- CI: updated actions to their Node 24 majors (`checkout@v7`, `setup-python@v7`,
+  `upload-artifact@v7`, `setup-buildx-action@v4`, `login-action@v4`,
+  `metadata-action@v6`, `build-push-action@v7`), removing the Node 20 deprecation warnings.
+
+### Added
+
+- MIT `LICENSE`, author and license metadata in `pyproject.toml`, and real repository
+  links in the README (CI badge, clone and `docker pull` commands).
+
 ## [0.6.0] - Group Commit
 
 ### Added

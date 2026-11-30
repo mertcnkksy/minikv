@@ -60,6 +60,13 @@ expect() {  # expect <description> <expected> <actual>
     [[ "$3" == "$2" ]] || fail "$1: expected [$2], got [$3]"
 }
 
+expect_int_between() {  # expect_int_between <description> <min> <max> <actual "(integer) N">
+    local value="${4#(integer) }"
+    if [[ ! "$value" =~ ^-?[0-9]+$ ]] || (( value < $2 || value > $3 )); then
+        fail "$1: expected an integer in [$2, $3], got [$4]"
+    fi
+}
+
 step "Image runs as an unprivileged user"
 expect "configured user" "minikv" "$(docker inspect -f '{{.Config.User}}' "$IMAGE")"
 
@@ -73,7 +80,9 @@ step "Write and read data"
 expect "SET" "OK" "$(cli SET greeting "merhaba dünya")"
 expect "SET EX" "OK" "$(cli SET session x EX 3600)"
 expect "GET" '"merhaba dünya"' "$(cli GET greeting)"
-expect "TTL" "(integer) 3600" "$(cli TTL session)"
+# Every `docker exec` starts a Python process, so on a slow CI runner a second or
+# more can pass between SET and TTL (TTL rounds to whole seconds).
+expect_int_between "TTL" 3590 3600 "$(cli TTL session)"
 docker exec "$NAME" test -s /data/appendonly.aof || fail "append-only file was not written"
 
 if [[ -n "$HOST_PORT" ]]; then
