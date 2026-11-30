@@ -41,6 +41,30 @@ def test_redis_py_client(server: ServerThread) -> None:
         client.close()
 
 
+def test_redis_py_data_types(server: ServerThread) -> None:
+    redis = pytest.importorskip("redis")
+    client = redis.Redis(port=server.port, protocol=2, decode_responses=True)
+    try:
+        assert client.hset("user:1", mapping={"name": "Ada", "lang": "python"}) == 2
+        assert client.hgetall("user:1") == {"name": "Ada", "lang": "python"}
+        assert client.hincrby("user:1", "visits", 3) == 3
+        assert client.hmget("user:1", ["name", "missing"]) == ["Ada", None]
+        assert client.rpush("queue", "a", "b", "c") == 3
+        assert client.lpop("queue") == "a"
+        assert client.rpop("queue", 5) == ["c", "b"]
+        assert client.lrange("queue", 0, -1) == []
+        assert client.sadd("tags", "x", "y") == 2
+        assert client.smembers("tags") == {"x", "y"}
+        assert client.sinter("tags", "missing") == set()
+        assert client.incr("counter", 5) == 5
+        assert client.type("user:1") == "hash"
+        assert client.type("queue") == "none"
+        with pytest.raises(redis.ResponseError, match="WRONGTYPE"):
+            client.lpush("user:1", "x")
+    finally:
+        client.close()
+
+
 def test_redis_py_binary_values(server: ServerThread) -> None:
     redis = pytest.importorskip("redis")
     client = redis.Redis(port=server.port, protocol=2)
