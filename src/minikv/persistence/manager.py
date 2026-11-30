@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,7 @@ from minikv.errors import CommandError, PersistenceError
 from minikv.persistence.aof import AppendOnlyFile, FsyncPolicy, load_aof, write_commands
 from minikv.persistence.fileutil import temp_path_for
 from minikv.persistence.snapshot import SnapshotItem, read_snapshot, write_snapshot
+from minikv.storage.values import is_empty
 
 logger = logging.getLogger("minikv.persistence")
 
@@ -311,8 +313,8 @@ class PersistenceManager:
         now = self._now_ms()
         loaded = skipped = 0
         for key, value, expire_at in read_snapshot(self.config.snapshot_path):
-            if expire_at is not None and expire_at <= now:
-                skipped += 1
+            if (expire_at is not None and expire_at <= now) or is_empty(value):
+                skipped += 1  # expired, or an empty container Redis would never keep
                 continue
             storage.set(key, value, expire_at)
             loaded += 1
@@ -419,12 +421,37 @@ class PersistenceManager:
         return self.database.clock.time_ms()
 
 
+REWRITE_BATCH = 64
+"""Maximum elements per command in a rewritten AOF (keeps every command small)."""
+
+
 def _items_to_commands(items: Sequence[SnapshotItem]) -> list[list[str]]:
-    """Turn dataset entries into the minimal commands that recreate them."""
+    """Turn dataset entries into the minimal commands that recreate them.
+
+    Large containers are split into several commands of at most
+    :data:`REWRITE_BATCH` elements, like Redis' ``AOF_REWRITE_ITEMS_PER_CMD``.
+    """
     commands: list[list[str]] = []
     for key, value, expire_at in items:
-        command = ["SET", key, value]
+        if isinstance(value, str):
+            command = ["SET", key, value]
+            if expire_at is not None:
+                command += ["PXAT", str(expire_at)]
+            commands.append(command)
+            continue
+        if isinstance(value, dict):
+            pairs = [item for pair in value.items() for item in pair]
+            commands += [
+                ["HSET", key, *pairs[i : i + 2 * REWRITE_BATCH]]
+                for i in range(0, len(pairs), 2 * REWRITE_BATCH)
+            ]
+        else:
+            name = "RPUSH" if isinstance(value, deque) else "SADD"
+            elements = list(value) if isinstance(value, deque) else sorted(value)
+            commands += [
+                [name, key, *elements[i : i + REWRITE_BATCH]]
+                for i in range(0, len(elements), REWRITE_BATCH)
+            ]
         if expire_at is not None:
-            command += ["PXAT", str(expire_at)]
-        commands.append(command)
+            commands.append(["PEXPIREAT", key, str(expire_at)])
     return commands
