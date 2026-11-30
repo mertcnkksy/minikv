@@ -12,6 +12,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from minikv.clock import Clock
+from minikv.storage.values import Value
 
 
 class StorageBackend(ABC):
@@ -28,14 +29,18 @@ class StorageBackend(ABC):
         """The clock used to decide whether keys have expired."""
 
     @abstractmethod
-    def get(self, key: str) -> str | None:
-        """Return the value stored at ``key``, or ``None`` if absent or expired."""
+    def get(self, key: str) -> Value | None:
+        """Return the value stored at ``key``, or ``None`` if absent or expired.
+
+        Container values are returned by reference: callers that change them
+        in place must call :meth:`modified` afterwards.
+        """
 
     @abstractmethod
     def set(
         self,
         key: str,
-        value: str,
+        value: Value,
         expire_at: int | None = None,
         *,
         keep_ttl: bool = False,
@@ -51,6 +56,15 @@ class StorageBackend(ABC):
 
         Raises:
             ValueError: If both ``expire_at`` and ``keep_ttl`` are given.
+            TypeError: If ``value`` is not a supported :data:`~minikv.storage.values.Value`.
+        """
+
+    @abstractmethod
+    def modified(self, key: str) -> None:
+        """Record that the container stored at ``key`` was changed in place.
+
+        Counts as one modification for :attr:`dirty`, and removes the key
+        when the container is now empty, as Redis does.
         """
 
     @abstractmethod
@@ -116,8 +130,11 @@ class StorageBackend(ABC):
         """
 
     @abstractmethod
-    def items(self) -> list[tuple[str, str, int | None]]:
+    def items(self) -> list[tuple[str, Value, int | None]]:
         """Return a consistent snapshot of live keys.
+
+        Container values are copied, so later in-place changes do not leak
+        into the snapshot.
 
         Returns:
             ``(key, value, expire_at)`` tuples, where ``expire_at`` is the

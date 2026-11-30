@@ -21,6 +21,7 @@ import threading
 
 from minikv.clock import Clock, SystemClock
 from minikv.storage.base import StorageBackend
+from minikv.storage.values import Value, copy_value, is_empty, validate_value
 
 _HEAP_COMPACTION_SLACK = 64
 """Extra stale heap entries tolerated before the heap is rebuilt."""
@@ -48,7 +49,7 @@ class InMemoryStorage(StorageBackend):
 
     def __init__(self, clock: Clock | None = None) -> None:
         self._clock: Clock = clock if clock is not None else SystemClock()
-        self._data: dict[str, str] = {}
+        self._data: dict[str, Value] = {}
         self._expires: dict[str, int] = {}
         self._heap: list[tuple[int, str]] = []
         self._dirty = 0
@@ -82,7 +83,7 @@ class InMemoryStorage(StorageBackend):
     def clock(self) -> Clock:
         return self._clock
 
-    def get(self, key: str) -> str | None:
+    def get(self, key: str) -> Value | None:
         _require_str("key", key)
         with self._lock:
             self._expire_if_due(key)
@@ -91,13 +92,13 @@ class InMemoryStorage(StorageBackend):
     def set(
         self,
         key: str,
-        value: str,
+        value: Value,
         expire_at: int | None = None,
         *,
         keep_ttl: bool = False,
     ) -> None:
         _require_str("key", key)
-        _require_str("value", value)
+        validate_value(value)
         if expire_at is not None:
             _require_int("expire_at", expire_at)
             if keep_ttl:
@@ -172,15 +173,28 @@ class InMemoryStorage(StorageBackend):
                 self._dirty += 1
             return removed
 
+    def modified(self, key: str) -> None:
+        _require_str("key", key)
+        with self._lock:
+            value = self._data.get(key)
+            if value is None:
+                return
+            self._dirty += 1
+            if is_empty(value):
+                self._remove(key)
+
     @property
     def dirty(self) -> int:
         with self._lock:
             return self._dirty
 
-    def items(self) -> list[tuple[str, str, int | None]]:
+    def items(self) -> list[tuple[str, Value, int | None]]:
         with self._lock:
             self.remove_expired()
-            return [(key, value, self._expires.get(key)) for key, value in self._data.items()]
+            return [
+                (key, copy_value(value), self._expires.get(key))
+                for key, value in self._data.items()
+            ]
 
     def remove_expired(self) -> int:
         with self._lock:

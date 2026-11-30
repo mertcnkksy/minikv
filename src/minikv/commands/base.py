@@ -7,9 +7,12 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from minikv.clock import Clock
-from minikv.errors import InvalidIntegerError, WrongArityError
+from collections import deque
+
+from minikv.errors import InvalidIntegerError, WrongArityError, WrongTypeError
 from minikv.responses import Response
 from minikv.storage import StorageBackend
+from minikv.storage.values import HASH, LIST, SET, STRING, Value, type_name
 from minikv.utils import parse_int64
 
 
@@ -88,6 +91,33 @@ def require_int(text: str) -> int:
     if value is None:
         raise InvalidIntegerError()
     return value
+
+
+def _lookup(ctx: CommandContext, key: str, expected: str) -> Value | None:
+    value = ctx.storage.get(key)
+    if value is not None and type_name(value) != expected:
+        raise WrongTypeError()
+    return value
+
+
+def get_string(ctx: CommandContext, key: str) -> str | None:
+    """Return the string at ``key``, or ``None``; raise ``WRONGTYPE`` for other types."""
+    return _lookup(ctx, key, STRING)  # type: ignore[return-value]
+
+
+def get_hash(ctx: CommandContext, key: str) -> dict[str, str] | None:
+    """Return the hash at ``key`` (by reference), or ``None``; ``WRONGTYPE`` otherwise."""
+    return _lookup(ctx, key, HASH)  # type: ignore[return-value]
+
+
+def get_list(ctx: CommandContext, key: str) -> deque[str] | None:
+    """Return the list at ``key`` (by reference), or ``None``; ``WRONGTYPE`` otherwise."""
+    return _lookup(ctx, key, LIST)  # type: ignore[return-value]
+
+
+def get_set(ctx: CommandContext, key: str) -> set[str] | None:
+    """Return the set at ``key`` (by reference), or ``None``; ``WRONGTYPE`` otherwise."""
+    return _lookup(ctx, key, SET)  # type: ignore[return-value]
 
 
 @dataclass(frozen=True, slots=True)

@@ -115,3 +115,19 @@ class UnsupportedProtocolError(CommandError):
 
 class PersistenceError(MiniKVError):
     """Raised when data cannot be saved to or loaded from disk."""
+
+
+class WrongTypeError(CommandError):
+    """Raised when a command is used on a key holding another type of value."""
+
+    prefix = "WRONGTYPE"
+
+    def __init__(self) -> None:
+        super().__init__("Operation against a key holding the wrong kind of value")
+
+
+class IncrementOverflowError(CommandError):
+    """Raised when an increment would overflow a signed 64-bit integer."""
+
+    def __init__(self) -> None:
+        super().__init__("increment or decrement would overflow")

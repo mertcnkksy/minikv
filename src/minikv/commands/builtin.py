@@ -1,14 +1,22 @@
-"""Core key-value commands: PING, SET, GET, DEL, EXISTS, KEYS."""
+"""Core key and string commands: PING, SET, GET, DEL, EXISTS, KEYS, TYPE, INCR family."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from minikv.commands.base import CommandContext, CommandSpec, require_int
-from minikv.errors import CommandSyntaxError, InvalidExpireTimeError, WrongArityError
-from minikv.responses import OK, PONG, Response
-from minikv.utils import compile_glob, fits_int64
+from minikv.commands.base import CommandContext, CommandSpec, get_string, require_int
+from minikv.errors import (
+    CommandError,
+    CommandSyntaxError,
+    IncrementOverflowError,
+    InvalidExpireTimeError,
+    InvalidIntegerError,
+    WrongArityError,
+)
+from minikv.responses import OK, PONG, Response, SimpleString
+from minikv.storage.values import type_name
+from minikv.utils import INT64_MIN, compile_glob, fits_int64, parse_int64
 
 _EXPIRE_UNITS: dict[str, tuple[int, bool]] = {
     # option: (milliseconds per unit, is absolute timestamp)
@@ -115,8 +123,58 @@ def cmd_set(ctx: CommandContext, args: Sequence[str]) -> Response:
 
 
 def cmd_get(ctx: CommandContext, args: Sequence[str]) -> Response:
-    """``GET key`` - return the value at ``key`` or ``None`` if missing."""
-    return ctx.storage.get(args[0])
+    """``GET key`` - return the string at ``key`` or ``None`` if missing."""
+    return get_string(ctx, args[0])
+
+
+def cmd_type(ctx: CommandContext, args: Sequence[str]) -> Response:
+    """``TYPE key`` - ``string``, ``hash``, ``list``, ``set``, or ``none`` if missing."""
+    value = ctx.storage.get(args[0])
+    return SimpleString("none" if value is None else type_name(value))
+
+
+def increment(ctx: CommandContext, key: str, delta: int) -> int:
+    """Add ``delta`` to the integer string at ``key`` (missing counts as 0).
+
+    The key keeps its expiry, as in Redis.
+
+    Raises:
+        WrongTypeError: If the key holds a non-string value.
+        InvalidIntegerError: If the string is not a 64-bit integer.
+        IncrementOverflowError: If the result does not fit in 64 bits.
+    """
+    current = get_string(ctx, key)
+    number = 0 if current is None else parse_int64(current)
+    if number is None:
+        raise InvalidIntegerError()
+    result = number + delta
+    if not fits_int64(result):
+        raise IncrementOverflowError()
+    ctx.storage.set(key, str(result), keep_ttl=True)
+    return result
+
+
+def cmd_incr(ctx: CommandContext, args: Sequence[str]) -> Response:
+    """``INCR key`` - increment the integer at ``key`` by one."""
+    return increment(ctx, args[0], 1)
+
+
+def cmd_decr(ctx: CommandContext, args: Sequence[str]) -> Response:
+    """``DECR key`` - decrement the integer at ``key`` by one."""
+    return increment(ctx, args[0], -1)
+
+
+def cmd_incrby(ctx: CommandContext, args: Sequence[str]) -> Response:
+    """``INCRBY key increment`` - add ``increment`` to the integer at ``key``."""
+    return increment(ctx, args[0], require_int(args[1]))
+
+
+def cmd_decrby(ctx: CommandContext, args: Sequence[str]) -> Response:
+    """``DECRBY key decrement`` - subtract ``decrement`` from the integer at ``key``."""
+    amount = require_int(args[1])
+    if amount == INT64_MIN:
+        raise CommandError("decrement would overflow")
+    return increment(ctx, args[0], -amount)
 
 
 def cmd_del(ctx: CommandContext, args: Sequence[str]) -> Response:
@@ -154,4 +212,13 @@ CORE_COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("DEL", cmd_del, -2, "Delete one or more keys.", "DEL key [key ...]"),
     CommandSpec("EXISTS", cmd_exists, -2, "Count how many of the keys exist.", "EXISTS key [key ...]"),
     CommandSpec("KEYS", cmd_keys, 2, "Find all keys matching a glob pattern.", "KEYS pattern"),
+    CommandSpec("TYPE", cmd_type, 2, "Get the type of the value stored at a key.", "TYPE key"),
+    CommandSpec("INCR", cmd_incr, 2, "Increment the integer value of a key by one.", "INCR key"),
+    CommandSpec("DECR", cmd_decr, 2, "Decrement the integer value of a key by one.", "DECR key"),
+    CommandSpec(
+        "INCRBY", cmd_incrby, 3, "Increment the integer value of a key.", "INCRBY key increment"
+    ),
+    CommandSpec(
+        "DECRBY", cmd_decrby, 3, "Decrement the integer value of a key.", "DECRBY key decrement"
+    ),
 )

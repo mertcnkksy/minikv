@@ -61,12 +61,15 @@ def test_duplicate_registration_fails() -> None:
 def test_default_registry_contents_and_order() -> None:
     registry = default_registry()
     assert registry.names() == [
-        "BGREWRITEAOF", "BGSAVE", "DBSIZE", "DEL", "ECHO", "EXISTS", "EXPIRE", "EXPIREAT",
-        "EXPIRETIME", "FLUSHDB", "GET", "HELLO", "KEYS", "LASTSAVE", "PERSIST", "PEXPIRE",
-        "PEXPIREAT", "PEXPIRETIME", "PING", "PTTL", "SAVE", "SET", "TTL",
+        "BGREWRITEAOF", "BGSAVE", "DBSIZE", "DECR", "DECRBY", "DEL", "ECHO", "EXISTS", "EXPIRE",
+        "EXPIREAT", "EXPIRETIME", "FLUSHDB", "GET", "HDEL", "HELLO", "HEXISTS", "HGET",
+        "HGETALL", "HINCRBY", "HKEYS", "HLEN", "HMGET", "HSET", "HVALS", "INCR", "INCRBY",
+        "KEYS", "LASTSAVE", "LINDEX", "LLEN", "LPOP", "LPUSH", "LRANGE", "PERSIST", "PEXPIRE",
+        "PEXPIREAT", "PEXPIRETIME", "PING", "PTTL", "RPOP", "RPUSH", "SADD", "SAVE", "SCARD",
+        "SDIFF", "SET", "SINTER", "SISMEMBER", "SMEMBERS", "SREM", "SUNION", "TTL", "TYPE",
     ]
     assert [spec.name for spec in registry] == registry.names()
-    assert len(registry) == 23
+    assert len(registry) == 53
 
 
 def test_default_registry_returns_independent_instances() -> None:
