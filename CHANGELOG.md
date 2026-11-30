@@ -3,8 +3,26 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
+Besides the standard sections, each release has an **Architecture** section summarising
+structural changes (new layers, interfaces and data flows).
 
-## [0.7.0] - Hash, List and Set Data Types
+## [Unreleased]
+
+### Added
+
+- `CLAUDE.md`: persistent working rules for AI assistants (purpose, stack, architecture,
+  standards, testing, Git and release rules, decisions to respect).
+- `PROJECT_STATUS.md`: verified current state (version, commits, test and CI results,
+  decisions, known issues, next milestone and roadmap), read at the start of every session.
+
+### Changed
+
+- CHANGELOG: release dates, an Architecture section per release, version comparison links,
+  and the post-0.6.0 fixes folded into the 0.7.0 entry they were released with.
+
+## [0.7.0] - 2026-12-01
+
+_Hash, List and Set Data Types._
 
 ### Added
 
@@ -21,6 +39,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - Differential tests that compare every command's reply with a real `redis-server`
   (verified against Redis 7.0 and 8.0),
   including seeded random workloads; CI installs `redis-server` and runs them.
+- MIT `LICENSE`, author and license metadata in `pyproject.toml`, and real repository
+  links in the README (CI badge, clone and `docker pull` commands).
 
 ### Changed
 
@@ -28,9 +48,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   background snapshots stay point-in-time. Custom backends must implement `modified()`.
 - `GET` on a non-string key now raises `WRONGTYPE` instead of returning the value.
 - AOF rewrite writes containers as `HSET`/`RPUSH`/`SADD` batches of at most 64 elements.
+- CI: the compatibility job installs `redis-server` instead of `redis-tools`, prints the
+  Redis version and also runs the differential tests (a skip still fails the job).
 
-
-### Fixed (after 0.6.0)
+### Fixed
 
 - CI: the Docker smoke test expected `TTL` to return exactly `3600` right after
   `SET ... EX 3600`. On slower GitHub runners more than half a second passed between the
@@ -39,13 +60,30 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - CI: updated actions to their Node 24 majors (`checkout@v7`, `setup-python@v7`,
   `upload-artifact@v7`, `setup-buildx-action@v4`, `login-action@v4`,
   `metadata-action@v6`, `build-push-action@v7`), removing the Node 20 deprecation warnings.
+- The Docker image build copies `LICENSE`, which `pyproject.toml` now references.
 
-### Added (after 0.6.0)
+### Architecture
 
-- MIT `LICENSE`, author and license metadata in `pyproject.toml`, and real repository
-  links in the README (CI badge, clone and `docker pull` commands).
+- New value model (`storage/values.py`): `Value = str | dict[str, str] | deque[str] |
+  set[str]`. Handlers mutate containers in place and report the change once through
+  `StorageBackend.modified()`, which feeds the dirty counter (AOF propagation) and removes
+  emptied containers.
+- Typed access helpers in `commands/base.py` (`get_string`, `get_hash`, `get_list`,
+  `get_set`) centralise `WRONGTYPE` checks; each type family has its own command module
+  (`hashes.py`, `lists.py`, `sets.py`) aggregated into `BUILTIN_COMMANDS`.
+- Persistence is type-aware: snapshot records carry a type byte (format v2) and the AOF
+  rewrite emits one command family per type plus `PEXPIREAT`.
+- Tests gained a differential layer that treats a real `redis-server` as the oracle.
 
-## [0.6.0] - Group Commit
+### Release
+
+- First release whose CI run is fully green on every platform and the first one published to
+  `ghcr.io/mertcnkksy/minikv` (`0.7.0`, `0.7`, `latest`). The `v0.5.0` and `v0.6.0` tag
+  runs failed (see Fixed above), so no images exist for those versions.
+
+## [0.6.0] - 2026-11-24
+
+_Group Commit._
 
 ### Added
 
@@ -69,7 +107,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - The embedded library (`PersistenceManager.start()` without `group_commit`) keeps its
   previous behaviour of flushing every write and fsyncing each one under `always`.
 
-## [0.5.0] - Phase 5: Docker, CI and Benchmarks
+### Architecture
+
+- Durability moved from "per write" to "per event-loop pass": the AOF only buffers writes,
+  `GroupCommitter` (`server/group_commit.py`) performs one shared commit, and every reply path
+  in `ClientConnection` waits for it before answering.
+
+## [0.5.0] - 2026-11-24
+
+_Phase 5: Docker, CI and Benchmarks._
 
 ### Added
 
@@ -91,7 +137,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - `benchmarks/run_benchmarks.py` comparing in-memory, AOF `everysec` and AOF `always`.
 - Python 3.13 and OS-independence classifiers.
 
-## [0.4.0] - Phase 4: Persistence
+### Architecture
+
+- Delivery pipeline around the unchanged core: multi-stage container image, CI matrix
+  (Linux, macOS, Windows × Python 3.12, 3.13), Redis compatibility job, Docker smoke test,
+  benchmark job and tag-triggered image publishing.
+- `minikv.benchmark` as a library module behind the `minikv benchmark` sub-command.
+
+## [0.4.0] - 2026-11-24
+
+_Phase 4: Persistence._
 
 ### Added
 
@@ -145,7 +200,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   signals Windows cannot deliver gracefully (`SIGINT` raised `ValueError`; `SIGTERM`
   called `TerminateProcess`, exiting with code 1).
 
-## [0.3.0] - Phase 3: TCP Server and RESP Protocol
+### Architecture
+
+- New `persistence` layer (`manager.py`, `snapshot.py`, `aof.py`, `fileutil.py`), fed by
+  write listeners on `Database`; commands are executed and logged under one lock, and
+  time-dependent commands are propagated in an absolute-time form (`propagate_as`).
+- Storage exposes a `dirty` counter and `items()` so persistence can detect changes and take
+  point-in-time copies.
+- Cross-platform shutdown handling isolated in `server/shutdown.py`.
+
+## [0.3.0] - 2026-11-24
+
+_Phase 3: TCP Server and RESP Protocol._
 
 ### Added
 
@@ -170,7 +236,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - The `minikv` command gained the `serve` and `connect` sub-commands; running it without a
   sub-command still opens the embedded shell.
 
-## [0.2.0] - Phase 2: Key Expiry
+### Architecture
+
+- Pure `protocol` layer (RESP2 encoder and incremental parsers, no sockets) shared by the
+  server and the client.
+- `server` package: single-threaded asyncio server with a per-client read/execute/write loop
+  (`ClientConnection`) on top of the same `Database.execute` path as the embedded shell.
+- The REPL depends on a command executor, so the same shell drives either an embedded
+  `Database` or a remote `MiniKVClient`.
+
+## [0.2.0] - 2026-11-24
+
+_Phase 2: Key Expiry._
 
 ### Added
 
@@ -194,7 +271,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - `SET` with unexpected extra arguments raises a syntax error instead of an arity error.
 - `HELP` lists command names with summaries; `HELP <command>` shows the full usage.
 
-## [0.1.0] - Phase 1: Core Database Engine
+### Architecture
+
+- Time became an injected dependency (`Clock` protocol): storage and `CommandContext` read
+  time only through it, which makes expiry deterministic in tests (`ManualClock`).
+- Storage tracks expiry in a dictionary plus a min-heap for active expiration.
+
+## [0.1.0] - 2026-11-24
+
+_Phase 1: Core Database Engine._
 
 ### Added
 
@@ -203,3 +288,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 - Command registry with Redis-style arity validation.
 - Interactive CLI with `redis-cli`-like output, quoting and `HELP`.
 - Pytest suite, `pyproject.toml`, README and AGENTS.md.
+
+### Architecture
+
+- Layered design: CLI → `Database` engine → command handlers (registered through
+  `CommandSpec` in a case-insensitive registry) → `StorageBackend` interface with an
+  in-memory implementation. Handlers return wire-format-agnostic responses.
+
+[Unreleased]: https://github.com/mertcnkksy/minikv/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/mertcnkksy/minikv/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/mertcnkksy/minikv/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/mertcnkksy/minikv/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/mertcnkksy/minikv/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/mertcnkksy/minikv/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/mertcnkksy/minikv/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/mertcnkksy/minikv/releases/tag/v0.1.0

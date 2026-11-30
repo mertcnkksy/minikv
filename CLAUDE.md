@@ -1,0 +1,176 @@
+# CLAUDE.md
+
+Persistent instructions for Claude (and other AI assistants) working on MiniKV.
+This file holds the rules that rarely change; the current state lives elsewhere.
+
+## Start of every session (mandatory)
+
+1. **Read [`PROJECT_STATUS.md`](PROJECT_STATUS.md) first.** It records the current version,
+   the last commit, test results, open work, known issues and the next milestone. Do not
+   rely on memory of earlier sessions.
+2. Read [`AGENTS.md`](AGENTS.md): the detailed, authoritative engineering rules (layers,
+   persistence, data types, cross-platform, expiry, testing). This file summarises them;
+   if the two ever disagree, AGENTS.md wins for code rules and this file wins for workflow.
+3. Check the real state before acting: `git status`, `git log --oneline -5`,
+   `git ls-remote --tags origin`, and `python -m pytest -q`. If they contradict
+   PROJECT_STATUS.md, trust the repository and fix PROJECT_STATUS.md.
+4. At the end of a work session or milestone, update PROJECT_STATUS.md (and CHANGELOG.md for
+   user-visible changes) so the next session can continue after `/clear`.
+
+## Working with the maintainer
+
+- Maintainer: **mertcnkksy** (GitHub), works on a **Windows PC**. Give shell commands for
+  PowerShell when they must run on their machine (e.g. `.venv\Scripts\activate`).
+- **Talk to the maintainer in Turkish.** Write code, comments, commit messages and all
+  repository documentation in **English**.
+- The project is a **GitHub portfolio project**: clarity, honest claims and verifiable
+  numbers matter as much as features.
+- **Never commit or push without the maintainer's explicit approval** in the current
+  conversation. Approval for one push does not cover later ones.
+- Propose new features or behaviour changes before implementing them; the agreed roadmap is
+  in PROJECT_STATUS.md and the README. (AGENTS.md still says "the roadmap is complete"; that
+  sentence predates the v0.7.0–v1.0.0 roadmap and is superseded by it.)
+
+## Project purpose
+
+MiniKV is a lightweight, **Redis-inspired in-memory key-value database in pure Python**.
+It speaks RESP2 so `redis-cli`, `redis-benchmark` and `redis-py` work against it unchanged,
+persists data with snapshots and an append-only file, and is verified against a real
+`redis-server` with differential tests. It is a learning-oriented but production-minded
+project — explicitly **not intended for production use**.
+
+Repository: <https://github.com/mertcnkksy/minikv> · License: MIT · Docker image:
+`ghcr.io/mertcnkksy/minikv`.
+
+## Technology
+
+| Area | Choice |
+|------|--------|
+| Language | Python **3.12+** (CI: 3.12 and 3.13); modern syntax (`type` aliases, `match`, `X \| Y`) |
+| Runtime dependencies | **None** — standard library only (hard rule) |
+| Dev dependency | `pytest>=8.0` only; `redis` (redis-py) and `redis-server`/`redis-cli` are optional, used behind `importorskip`/`skipif` |
+| Networking | `asyncio`, single-threaded event loop, RESP2 |
+| Packaging | `pyproject.toml`, setuptools ≥ 77, src layout, console script `minikv` |
+| Container | Multi-stage `Dockerfile` on `python:3.12-slim`, non-root `minikv` user, `/data` volume |
+| CI | GitHub Actions (`.github/workflows/ci.yml`) |
+| Optional linters | `actionlint`, `hadolint`, `shellcheck` (use when available) |
+
+## Architecture and layout
+
+Dependencies flow downward only: `cli/server → engine → commands → storage → clock`.
+
+```text
+src/minikv/
+├── __init__.py        # public API, __version__ (the single source of the version)
+├── __main__.py        # python -m minikv
+├── constants.py       # DEFAULT_HOST 127.0.0.1, DEFAULT_PORT 6380 (not 6379, to run next to Redis)
+├── engine.py          # Database: dispatch, lock, write listeners, active expiry
+├── clock.py           # Clock protocol, SystemClock, ManualClock (only place reading time)
+├── client.py          # blocking RESP client with pipeline()
+├── benchmark.py       # load generator behind `minikv benchmark`
+├── errors.py          # MiniKVError hierarchy (Redis wording)
+├── responses.py       # SimpleString, str, int, None, list — never formatted text
+├── commands/          # base.py (CommandSpec, CommandContext, get_* helpers), registry.py,
+│                      # builtin.py, hashes.py, lists.py, sets.py, expiry.py, server.py,
+│                      # persistence.py; __init__.py builds BUILTIN_COMMANDS (53 commands)
+├── storage/           # base.py (StorageBackend), memory.py (dict + expiry heap),
+│                      # values.py (Value = str | dict | deque | set)
+├── persistence/       # manager.py, snapshot.py (format v2), aof.py, fileutil.py
+├── protocol/          # parser.py (inline), resp.py (RESP2 encode/parse) — no sockets
+├── server/            # server.py, connection.py, group_commit.py, shutdown.py
+├── cli/               # app.py (minikv / serve / connect / benchmark), repl.py, formatting.py
+└── utils/             # glob.py (Redis glob), numbers.py (strict int64)
+tests/                 # pytest suite; conftest.py fixtures, helpers.py (servers, processes)
+benchmarks/            # run_benchmarks.py (persistence-mode comparison)
+scripts/               # docker_smoke_test.sh (end-to-end image test)
+.github/workflows/     # ci.yml
+```
+
+Request path: socket → `RequestParser` → `ClientConnection` → `Database.execute` → handler →
+`StorageBackend`; modifying commands also go to write listeners → `AppendOnlyFile`. The
+embedded shell uses the same `Database.execute` path.
+
+## Coding standards (summary — details in AGENTS.md)
+
+- Type hints everywhere; Google-style docstrings for public modules, classes and functions;
+  lines ≤ 100 characters; small pure functions; no module-level mutable state.
+- Handlers: `cmd_<name>(ctx: CommandContext, args: Sequence[str]) -> Response`, registered
+  with a `CommandSpec` (Redis arity: count includes the name, negative = "at least").
+- Errors derive from `MiniKVError`; use the most specific subclass; **messages match Redis
+  word for word** where Redis has an equivalent.
+- Read time only through the clock (`ctx.now_ms()`); expiry times are `int` milliseconds.
+- Read typed values only via `get_string` / `get_hash` / `get_list` / `get_set` (they raise
+  `WRONGTYPE`). After an in-place container change call `ctx.storage.modified(key)` once,
+  and only if something changed. Never leave an empty container in storage.
+- Validate arguments in the **same order as Redis** (differential tests compare errors).
+- Time-dependent writes must call `ctx.propagate_as(...)` with an absolute-time equivalent.
+- Never write data files in place (`atomic_write()` or temp file + `os.replace`).
+- Snapshot format changes bump `FORMAT_VERSION` and keep older versions readable.
+- Never reply before the write it acknowledges is durable (`ClientConnection._wait_durable()`).
+- Never block the event loop. Signal handling only in `server/shutdown.py`.
+- Cross-platform: `pathlib`, close files before replacing them, no POSIX-only signals.
+
+## Testing and verification rules
+
+- `python -m pytest -q` must pass before every commit. Every behaviour change ships with
+  tests; every bug fix with a regression test. No `time.sleep` in tests (use `ManualClock`).
+- Disk tests use `tmp_path`; server tests use `server` / `server_factory` fixtures and
+  `free_port()`; process tests use `spawn_minikv()` / `stop_process()` from `tests/helpers.py`.
+- **Differential tests** (`tests/test_redis_differential.py`) run every case against a real
+  `redis-server` and MiniKV and require identical replies, including error text. Every new
+  data command needs cases there (and in `_random_commands` when useful). They skip locally
+  without `redis-server`; CI installs it and **fails on any skip**.
+- `tests/test_project_metadata.py` keeps the version in sync across the Dockerfile label,
+  the Compose image tag, the `## [x.y.z]` CHANGELOG heading and the README status
+  (`` `vx.y.z` ``). Update them together.
+- New commands: also update the README command tables and `tests/test_registry.py`.
+- After changes to the Dockerfile, CLI options, checked log messages or shutdown code, build
+  the image and run `bash scripts/docker_smoke_test.sh <image>`.
+- CI must stay green on Linux, macOS and Windows × Python 3.12 and 3.13. Never drop a matrix
+  entry or add `continue-on-error` to hide a failure. Check results with
+  `gh run list -R mertcnkksy/minikv` and `gh run view <id>`.
+- Performance numbers in docs must state how they were measured and be called indicative.
+- Before reporting a result, verify it (run the tests, read the CI log); do not estimate.
+
+## Git, commit, branch and release rules
+
+- **Branch:** all work so far was committed directly to `main` (single maintainer, no PRs).
+  Keep doing so unless the maintainer asks for a branch/PR.
+- **Commits:** [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`,
+  `perf:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`), one logical change each, with a
+  body explaining *why*. Commits written by Claude end with the attribution trailers given
+  by the session (so far `Co-Authored-By: Claude …` and `Claude-Session: …`).
+- **Never commit** data files (`*.mkv`, `*.aof`, `data/`), `build/`, virtualenvs or secrets.
+- **Release checklist** (version `X.Y.Z`):
+  1. `src/minikv/__init__.py` `__version__`; Dockerfile `org.opencontainers.image.version`;
+     `docker-compose.yml` `image: minikv:X.Y.Z`.
+  2. CHANGELOG `## [X.Y.Z] - YYYY-MM-DD` section; README status line and roadmap ✅;
+     AGENTS.md "current release" line; PROJECT_STATUS.md.
+  3. `pytest`, Docker smoke test, commit `chore: release vX.Y.Z`, push `main`, wait for green CI.
+  4. Annotated tag `git tag -a vX.Y.Z -m "MiniKV X.Y.Z: <summary>"` and `git push origin vX.Y.Z`.
+     The tag triggers the `publish` job (GHCR tags `X.Y.Z`, `X.Y`, `latest`).
+- **Tag pushes are blocked for Claude's cloud sessions** (proxy returns HTTP 403). Do not try
+  to work around it: ask the maintainer to create and push the tag from their machine.
+
+## Decisions that must be respected
+
+- Standard library only at runtime; no new dependencies without approval.
+- Single-threaded asyncio server, like Redis; commands are atomic without locks in handlers.
+- Redis compatibility is the yardstick: same replies, same error text, same argument-check
+  order, same type rules (emptied containers disappear, `SET` overwrites any type,
+  container changes and `INCR` keep the TTL).
+- Deliberate deviation: set replies (`SMEMBERS`, `SINTER`, `SUNION`, `SDIFF`) and `KEYS` are
+  **sorted** for deterministic output (Redis order is undefined).
+- Persistence: only commands that changed the dirty counter are logged; relative expiry is
+  logged as absolute time; replies wait for group commit; AOF rewrite emits containers in
+  batches of 64 elements plus `PEXPIREAT`.
+- Default port 6380 so MiniKV can run beside a real Redis.
+
+## Environment notes for Claude sessions
+
+- The cloud sandbox can push commits to `main` (Claude GitHub App installed) but not tags.
+- Docker Hub is not reachable from the sandbox; earlier sessions built test images from a
+  locally bootstrapped `python:3.12` base and a copy of the Dockerfile without the
+  `# syntax=` line. CI builds the real image.
+- `gh` works only with repository-scoped endpoints (`repos/mertcnkksy/minikv/...`); the
+  GHCR package visibility cannot be checked from the sandbox.
