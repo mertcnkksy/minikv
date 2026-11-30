@@ -5,7 +5,7 @@ Guidance for AI coding agents (and human contributors) working on MiniKV.
 ## Project Overview
 
 MiniKV is a Redis-inspired, in-memory key-value database written in pure Python 3.12.
-The current release is **v0.6.0** (group commit). The roadmap in `README.md` lists the next versions.
+The current release is **v0.7.0** (hash, list and set data types). The roadmap in `README.md` lists the next versions.
 
 ## Setup and Commands
 
@@ -72,6 +72,21 @@ python benchmarks/run_benchmarks.py --requests 5000
   the embedded default (`deferred=False`) must keep syncing every write under `always`.
 - Tests that touch disk use `tmp_path`; nothing may be written to the working directory.
 
+## Data Type Rules
+
+- Values are `str`, `dict[str, str]`, `deque[str]` or `set[str]` (see `storage/values.py`).
+  Read them in handlers only through `get_string`/`get_hash`/`get_list`/`get_set` from
+  `commands/base.py`, which raise `WRONGTYPE`.
+- A handler that changes a container in place **must** call `ctx.storage.modified(key)` once
+  afterwards (only when something changed): it counts the change for AOF propagation and
+  deletes the key if the container is empty. Never leave an empty container in storage.
+- Check arguments in the same order as Redis (some commands parse arguments before looking up
+  the key, some after); the differential tests compare error replies too.
+- Every new data command needs cases in `tests/test_redis_differential.py` (and, if useful, in
+  the random workload generator) besides its unit tests in `tests/test_data_types.py`.
+- Persisting a new value type requires a new snapshot type code, an AOF rewrite form in
+  `persistence/manager.py`, and a round-trip test in `tests/test_persistence_types.py`.
+
 ## Server and Protocol Rules
 
 - The server is single-threaded by design: handlers run on the event loop and must never block
@@ -111,7 +126,8 @@ python benchmarks/run_benchmarks.py --requests 5000
 
 1. Write a handler `cmd_<name>(ctx: CommandContext, args: Sequence[str]) -> Response` in the
    matching module: `commands/builtin.py` for core key-value commands, `commands/expiry.py` for
-   expiry commands, `commands/server.py` for server utilities, or a new module under `commands/` for a new command family (then add its
+   expiry commands, `commands/hashes.py` / `lists.py` / `sets.py` for data types,
+   `commands/server.py` for server utilities, or a new module under `commands/` for a new command family (then add its
    tuple to `BUILTIN_COMMANDS` in `commands/__init__.py`).
 2. Add a `CommandSpec` with the correct Redis-style arity (count includes the command name;
    negative means "at least").

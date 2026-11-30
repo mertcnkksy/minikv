@@ -10,10 +10,15 @@ It speaks the Redis protocol (RESP2), so `redis-cli`, `redis-benchmark`, and Red
 can talk to it directly, and it persists data to disk with snapshots and an append-only file. It is built as a learning-oriented yet production-minded project: a small
 core with clean module boundaries, full type hints, and a thorough test suite.
 
-> **Status:** `v0.6.0` — group commit for the append-only file. A learning project; not intended for production use.
+> **Status:** `v0.7.0` — hash, list and set data types. A learning project; not intended for production use.
 
 ## Features
 
+- **Four data types** — strings, hashes, lists and sets — with 50+ Redis commands, `WRONGTYPE`
+  errors, and Redis' rule that emptied hashes, lists and sets disappear
+- **Verified against real Redis:** differential tests send the same commands (including 2,000
+  random ones per run) to a real `redis-server` and MiniKV and require identical replies; they pass
+  against Redis 7.0 and Redis 8.0
 - **Redis-compatible TCP server** built on `asyncio`, speaking RESP2 with pipelining support
 - **Durable storage:** checksummed binary snapshots and an append-only file (AOF) with
   `always` / `everysec` / `no` fsync policies, background saves, and background AOF compaction
@@ -203,10 +208,59 @@ minikv
 | `DEL key [key ...]`       | Delete one or more keys                                    | Number of keys removed   |
 | `EXISTS key [key ...]`    | Count existing keys (repeated keys are counted repeatedly) | Number of existing keys  |
 | `KEYS pattern`            | List keys matching a glob pattern                          | Sorted list of keys      |
+| `TYPE key`                | Type of the value: `string`, `hash`, `list`, `set`, `none`  | Status reply             |
+| `INCR key` / `DECR key`   | Add / subtract one to an integer string (missing = 0)      | New value                |
+| `INCRBY key n` / `DECRBY key n` | Add / subtract `n`                                   | New value                |
 
 `SET` options: `EX seconds`, `PX milliseconds`, `EXAT unix-seconds`, `PXAT unix-ms`, `KEEPTTL`,
 `NX` (only if the key does not exist), `XX` (only if it exists). A plain `SET` removes any existing
 expiry, exactly like Redis.
+
+`INCR` and friends keep the key's expiry, and fail with `ERR value is not an integer or out of range`
+or `ERR increment or decrement would overflow` like Redis.
+
+### Hashes
+
+| Command                               | Description                                  | Reply |
+|---------------------------------------|----------------------------------------------|-------|
+| `HSET key field value [field value ...]` | Set fields                                | Number of new fields |
+| `HGET key field`                      | Value of a field                             | Value or `(nil)` |
+| `HMGET key field [field ...]`         | Values of several fields                     | List, `(nil)` for missing |
+| `HDEL key field [field ...]`          | Delete fields                                | Number removed |
+| `HGETALL key`                         | All fields and values, flattened             | `[f1, v1, f2, v2, ...]` |
+| `HKEYS key` / `HVALS key`             | All fields / all values                      | List |
+| `HEXISTS key field` / `HLEN key`      | Field exists / number of fields              | Integer |
+| `HINCRBY key field increment`         | Add to an integer field                      | New value |
+
+### Lists
+
+| Command                               | Description                                  | Reply |
+|---------------------------------------|----------------------------------------------|-------|
+| `LPUSH key element [element ...]`     | Insert at the head (`LPUSH k a b` → `b a`)   | New length |
+| `RPUSH key element [element ...]`     | Insert at the tail                           | New length |
+| `LPOP key [count]` / `RPOP key [count]` | Remove from the head / tail                | Element, list, or `(nil)` |
+| `LRANGE key start stop`               | Inclusive range; negative indexes count from the end | List |
+| `LINDEX key index`                    | Element at an index                          | Element or `(nil)` |
+| `LLEN key`                            | Length                                       | Integer |
+
+### Sets
+
+| Command                               | Description                                  | Reply |
+|---------------------------------------|----------------------------------------------|-------|
+| `SADD key member [member ...]`        | Add members                                  | Number added |
+| `SREM key member [member ...]`        | Remove members                               | Number removed |
+| `SMEMBERS key`                        | All members                                  | Sorted list |
+| `SISMEMBER key member` / `SCARD key`  | Membership / size                            | Integer |
+| `SINTER` / `SUNION` / `SDIFF key [key ...]` | Intersection / union / difference (missing keys are empty sets) | Sorted list |
+
+Rules shared by all types, all matching Redis:
+
+- A command on a key of another type fails with
+  `WRONGTYPE Operation against a key holding the wrong kind of value`. `SET` overwrites any type.
+- A hash, list or set is created by its first write and **deleted when it becomes empty**.
+- `DEL`, `EXISTS`, `KEYS`, `TYPE`, `EXPIRE`, `TTL` and `PERSIST` work on every type, and changing a
+  container keeps its expiry.
+- Redis returns set members in no particular order; MiniKV sorts them, like `KEYS`.
 
 ### Expiry
 
@@ -335,12 +389,18 @@ Even without pipelining, concurrent clients share fsyncs: in the test suite, 20 
 keys trigger about 40–60 fsyncs instead of 400. The `fsync` in the measurement environment is fast
 (~0.15 ms); on a typical SSD (0.5–5 ms) or hard disk (~10 ms) the gain is larger.
 
-Snapshot file format (big-endian):
+Snapshot file format, version 2 (big-endian; strings are a u32 length + UTF-8 bytes):
 
 ```text
 "MINIKV" | version u16 | records... | 0xFF | count u64 | crc32 u32
-record: 0x01 key value | 0x02 expire_at_ms(i64) key value      (strings: u32 length + UTF-8 bytes)
+record:  0x01 key type value  |  0x02 expire_at_ms(i64) key type value
+type:    0 string: string            1 hash: u32 n + (field value)*
+         2 list:   u32 n + element*  3 set:  u32 n + member* (sorted)
 ```
+
+Version 1 files from MiniKV 0.4–0.6 (strings only, no type byte) are still read, so upgrading keeps
+existing data. When the AOF is compacted, containers are written as `HSET`/`RPUSH`/`SADD` commands of
+at most 64 elements each, followed by `PEXPIREAT` if the key expires.
 
 ## Using MiniKV as a Library
 
@@ -429,13 +489,17 @@ src/minikv/
 ├── commands/
 │   ├── base.py          # CommandSpec, CommandContext, argument helpers
 │   ├── registry.py      # Case-insensitive command registry
-│   ├── builtin.py       # PING, SET, GET, DEL, EXISTS, KEYS
+│   ├── builtin.py       # PING, SET, GET, DEL, EXISTS, KEYS, TYPE, INCR family
+│   ├── hashes.py        # HSET, HGET, HMGET, HDEL, HGETALL, HINCRBY, ...
+│   ├── lists.py         # LPUSH, RPUSH, LPOP, RPOP, LRANGE, LINDEX, LLEN
+│   ├── sets.py          # SADD, SREM, SMEMBERS, SINTER, SUNION, SDIFF, ...
 │   ├── expiry.py        # EXPIRE family, TTL family, PERSIST
 │   ├── server.py        # ECHO, DBSIZE, FLUSHDB, HELLO
 │   └── persistence.py   # SAVE, BGSAVE, BGREWRITEAOF, LASTSAVE
 ├── storage/
 │   ├── base.py          # StorageBackend abstract interface
-│   └── memory.py        # Thread-safe dict + expiry heap backend
+│   ├── memory.py        # Thread-safe dict + expiry heap backend
+│   └── values.py        # Value types (str, dict, deque, set) and helpers
 ├── persistence/
 │   ├── manager.py       # PersistenceManager: load, save, rewrite, automatic duties
 │   ├── snapshot.py      # Checksummed binary snapshot format
@@ -492,6 +556,52 @@ The embedded shell uses the same `Database.execute` path; only parsing and rende
 - **Background maintenance cycle.** Every 100 ms the server purges expired keys, fsyncs the AOF
   under the `everysec` policy, and checks the automatic snapshot and AOF rewrite rules, mirroring
   Redis' `serverCron`.
+
+`INCR` and friends keep the key's expiry, and fail with `ERR value is not an integer or out of range`
+or `ERR increment or decrement would overflow` like Redis.
+
+### Hashes
+
+| Command                               | Description                                  | Reply |
+|---------------------------------------|----------------------------------------------|-------|
+| `HSET key field value [field value ...]` | Set fields                                | Number of new fields |
+| `HGET key field`                      | Value of a field                             | Value or `(nil)` |
+| `HMGET key field [field ...]`         | Values of several fields                     | List, `(nil)` for missing |
+| `HDEL key field [field ...]`          | Delete fields                                | Number removed |
+| `HGETALL key`                         | All fields and values, flattened             | `[f1, v1, f2, v2, ...]` |
+| `HKEYS key` / `HVALS key`             | All fields / all values                      | List |
+| `HEXISTS key field` / `HLEN key`      | Field exists / number of fields              | Integer |
+| `HINCRBY key field increment`         | Add to an integer field                      | New value |
+
+### Lists
+
+| Command                               | Description                                  | Reply |
+|---------------------------------------|----------------------------------------------|-------|
+| `LPUSH key element [element ...]`     | Insert at the head (`LPUSH k a b` → `b a`)   | New length |
+| `RPUSH key element [element ...]`     | Insert at the tail                           | New length |
+| `LPOP key [count]` / `RPOP key [count]` | Remove from the head / tail                | Element, list, or `(nil)` |
+| `LRANGE key start stop`               | Inclusive range; negative indexes count from the end | List |
+| `LINDEX key index`                    | Element at an index                          | Element or `(nil)` |
+| `LLEN key`                            | Length                                       | Integer |
+
+### Sets
+
+| Command                               | Description                                  | Reply |
+|---------------------------------------|----------------------------------------------|-------|
+| `SADD key member [member ...]`        | Add members                                  | Number added |
+| `SREM key member [member ...]`        | Remove members                               | Number removed |
+| `SMEMBERS key`                        | All members                                  | Sorted list |
+| `SISMEMBER key member` / `SCARD key`  | Membership / size                            | Integer |
+| `SINTER` / `SUNION` / `SDIFF key [key ...]` | Intersection / union / difference (missing keys are empty sets) | Sorted list |
+
+Rules shared by all types, all matching Redis:
+
+- A command on a key of another type fails with
+  `WRONGTYPE Operation against a key holding the wrong kind of value`. `SET` overwrites any type.
+- A hash, list or set is created by its first write and **deleted when it becomes empty**.
+- `DEL`, `EXISTS`, `KEYS`, `TYPE`, `EXPIRE`, `TTL` and `PERSIST` work on every type, and changing a
+  container keeps its expiry.
+- Redis returns set members in no particular order; MiniKV sorts them, like `KEYS`.
 
 ### Expiry
 
@@ -571,8 +681,16 @@ processes, stop them gracefully and restart them to verify that data survives, a
 tests for truncated and corrupted files. Process tests are cross-platform: on Unix they send
 `SIGINT`/`SIGTERM`; on Windows the server runs in its own process group and receives
 `CTRL_BREAK_EVENT` (see `tests/helpers.py`). Shutdown handlers are also tested in-process with
-`signal.raise_signal`, which exercises the real handler path of the platform running the tests. Compatibility tests against `redis-py` and `redis-cli`
-run when those tools are installed and are skipped otherwise. See [`CHANGELOG.md`](CHANGELOG.md)
+`signal.raise_signal`, which exercises the real handler path of the platform running the tests.
+
+**Differential tests** (`tests/test_redis_differential.py`) start a real `redis-server`, send every
+command to it and to MiniKV, and require identical replies — values, integers, nils and exact error
+messages. Besides hand-written edge cases they generate seeded random workloads that mix types on a
+small keyspace. They caught, for example, that `LINDEX` must check the key's type before parsing the
+index. Locally (Redis 7.0), 100,000 random commands produced identical replies; CI runs them
+against the `redis-server` of the GitHub runner (Redis 8.0 at the time of writing). These tests, and the
+`redis-py`/`redis-cli` compatibility tests, run when those tools are installed and are skipped
+otherwise; CI installs them and treats a skip as a failure. See [`CHANGELOG.md`](CHANGELOG.md)
 for release history.
 
 ## Roadmap
@@ -585,7 +703,7 @@ for release history.
 | 4     | 0.4.0   | ✅ Persistence: snapshots and append-only file                  |
 | 5     | 0.5.0   | ✅ Docker image, CI pipeline, benchmarks                        |
 | 6     | 0.6.0   | ✅ Group commit for the append-only file                        |
-| 7     | 0.7.0   | Hash, List and Set data types                                  |
+| 7     | 0.7.0   | ✅ Hash, List and Set data types, differential tests vs. Redis  |
 | 8     | 0.8.0   | Memory limit (`maxmemory`) with LRU/LFU eviction               |
 | 9     | 0.9.0   | Authentication, protected mode and TLS                         |
 | 10    | 1.0.0   | Stable API, performance report against Redis, full documentation |

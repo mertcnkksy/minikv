@@ -6,7 +6,7 @@ command; a seeded random workload mixes types, keys and commands to find
 differences nobody thought of.
 
 Requires ``redis-server`` on ``PATH`` and is skipped otherwise. CI installs it.
-Compatibility target: Redis 7.0.
+Verified against Redis 7.0 and 8.0.
 """
 
 from __future__ import annotations

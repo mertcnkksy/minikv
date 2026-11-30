@@ -4,9 +4,33 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] - Hash, List and Set Data Types
 
-### Fixed
+### Added
+
+- Hashes: `HSET`, `HGET`, `HMGET`, `HDEL`, `HGETALL`, `HEXISTS`, `HLEN`, `HKEYS`, `HVALS`,
+  `HINCRBY`.
+- Lists: `LPUSH`, `RPUSH`, `LPOP`, `RPOP` (with `count`), `LRANGE`, `LLEN`, `LINDEX`.
+- Sets: `SADD`, `SREM`, `SMEMBERS`, `SISMEMBER`, `SCARD`, `SINTER`, `SUNION`, `SDIFF`.
+- `TYPE`, `INCR`, `DECR`, `INCRBY`, `DECRBY`.
+- `WRONGTYPE` errors (`WrongTypeError`) and `IncrementOverflowError`.
+- `minikv.storage.values`: the value model (`str`, `dict`, `deque`, `set`) and helpers.
+- `StorageBackend.modified()`: records in-place container changes and removes emptied
+  containers.
+- Snapshot format version 2 with a type byte per record; version 1 files are still read.
+- Differential tests that compare every command's reply with a real `redis-server`
+  (verified against Redis 7.0 and 8.0),
+  including seeded random workloads; CI installs `redis-server` and runs them.
+
+### Changed
+
+- `StorageBackend.get`/`set`/`items` work with any value type; `items()` copies containers so
+  background snapshots stay point-in-time. Custom backends must implement `modified()`.
+- `GET` on a non-string key now raises `WRONGTYPE` instead of returning the value.
+- AOF rewrite writes containers as `HSET`/`RPUSH`/`SADD` batches of at most 64 elements.
+
+
+### Fixed (after 0.6.0)
 
 - CI: the Docker smoke test expected `TTL` to return exactly `3600` right after
   `SET ... EX 3600`. On slower GitHub runners more than half a second passed between the
@@ -16,7 +40,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   `upload-artifact@v7`, `setup-buildx-action@v4`, `login-action@v4`,
   `metadata-action@v6`, `build-push-action@v7`), removing the Node 20 deprecation warnings.
 
-### Added
+### Added (after 0.6.0)
 
 - MIT `LICENSE`, author and license metadata in `pyproject.toml`, and real repository
   links in the README (CI badge, clone and `docker pull` commands).
