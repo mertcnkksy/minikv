@@ -59,5 +59,6 @@ def test_hello_resp3_is_refused_with_noproto(db: Database) -> None:
 def test_hello_invalid_arguments(db: Database) -> None:
     with pytest.raises(CommandError, match="Protocol version is not an integer"):
         db.execute("HELLO", "two")
-    with pytest.raises(CommandSyntaxError):
+    # Redis names the option it could not parse (checked against Redis 7.0.15).
+    with pytest.raises(CommandError, match="^ERR Syntax error in HELLO option 'AUTH'$"):
         db.execute("HELLO", "2", "AUTH")

@@ -20,8 +20,10 @@ import statistics
 import threading
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
+from minikv.auth import Secret
 from minikv.client import MiniKVClient
 from minikv.constants import DEFAULT_HOST, DEFAULT_PORT
 from minikv.errors import ReplyError
@@ -45,6 +47,10 @@ class BenchmarkConfig:
         tests: Commands to benchmark, in order (``SET`` before ``GET`` so
             the keys exist).
         timeout: Socket timeout in seconds.
+        password: Password each connection authenticates with, or ``None``.
+        tls: Connect with TLS (certificate and host name verified).
+        tls_ca_file: CA certificates to trust for TLS.
+        tls_server_name: Name the server certificate must be valid for.
     """
 
     host: str = DEFAULT_HOST
@@ -56,6 +62,10 @@ class BenchmarkConfig:
     keyspace: int = 10_000
     tests: tuple[str, ...] = SUPPORTED_TESTS
     timeout: float = 10.0
+    password: Secret | None = field(default=None, repr=False)
+    tls: bool = False
+    tls_ca_file: Path | None = None
+    tls_server_name: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("requests", "clients", "pipeline", "keyspace"):
@@ -138,7 +148,10 @@ def _run_test(config: BenchmarkConfig, test: str) -> BenchmarkResult:
     failures: list[BaseException] = []
 
     def worker(slot: int, indexes: range) -> None:
-        client = MiniKVClient(config.host, config.port, timeout=config.timeout)
+        client = MiniKVClient(
+            config.host, config.port, timeout=config.timeout, password=config.password,
+            tls=config.tls, tls_ca_file=config.tls_ca_file, tls_server_name=config.tls_server_name,
+        )
         try:
             client.connect()
         except BaseException as exc:

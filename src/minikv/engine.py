@@ -33,8 +33,8 @@ from contextlib import contextmanager
 
 from minikv.clock import Clock, SystemClock
 from minikv.commands import CommandContext, CommandRegistry, default_registry
-from minikv.commands.base import PersistenceControl
-from minikv.errors import CommandError, OutOfMemoryError, UnknownCommandError
+from minikv.commands.base import PersistenceControl, Session
+from minikv.errors import CommandError, NoAuthError, OutOfMemoryError, UnknownCommandError
 from minikv.protocol import parse_command
 from minikv.responses import Response
 from minikv.storage import InMemoryStorage, MemoryConfig, StorageBackend
@@ -203,7 +203,7 @@ class Database:
                     listener(logged)
             return removed
 
-    def execute(self, *command: str) -> Response:
+    def execute(self, *command: str, session: Session | None = None) -> Response:
         """Execute a single tokenised command.
 
         Before dispatching, keys whose expiry has passed are purged
@@ -216,6 +216,11 @@ class Database:
         Args:
             *command: The command name followed by its arguments,
                 e.g. ``execute("SET", "key", "value")``.
+            session: The calling client's connection state (the server passes
+                one per connection). A session that has not authenticated may
+                only run commands flagged ``no_auth``; like Redis, unknown
+                commands and wrong argument counts are reported first. The
+                embedded API passes none and is never asked to authenticate.
 
         Returns:
             The command's response value (see :mod:`minikv.responses`).
@@ -226,6 +231,8 @@ class Database:
                 wrong number of arguments, or fails during execution.
             OutOfMemoryError: If the command may grow memory while the limit
                 is exceeded and no key can be evicted.
+            NoAuthError: If ``session`` has not authenticated and the command
+                needs it.
             PersistenceError: If a write listener fails to log the command.
                 The change has already been applied in memory.
         """
@@ -240,8 +247,11 @@ class Database:
         if spec is None:
             raise UnknownCommandError(name, args)
         spec.validate_arity(len(command))
+        if session is not None and not session.authenticated and not spec.no_auth:
+            raise NoAuthError()  # before the lock: no expiry, eviction or logging
 
         with self._lock:
+            self._context.session = session
             storage = self._storage
             storage.remove_expired()
             dirty_before = -1
@@ -262,6 +272,7 @@ class Database:
                 dirty_before = -1  # a failed command is never logged
                 raise
             finally:
+                self._context.session = None
                 expired = storage.take_expired()  # always taken, so none is logged late
                 if self._listeners:
                     changed = dirty_before >= 0 and storage.dirty != dirty_before

@@ -8,6 +8,71 @@ structural changes (new layers, interfaces and data flows).
 
 ## [Unreleased]
 
+_Authentication, Protected Mode and TLS (planned for 0.9.0)._
+
+### Added
+
+- Password authentication in the style of Redis' `requirepass`: `AUTH password`,
+  `AUTH default password` and `HELLO 2 AUTH default password`. Unauthenticated connections may run
+  only `AUTH`, `HELLO` and `QUIT`; other commands get `NOAUTH Authentication required.` (after the
+  unknown-command and arity checks, as in Redis) and have no side effects. Wrong credentials get
+  `WRONGPASS invalid username-password pair or user is disabled.` Comparison with
+  `hmac.compare_digest`.
+- `minikv serve --requirepass-file FILE`, `--requirepass PASSWORD` (warned about: visible in the
+  process list) and the environment variables `MINIKV_PASSWORD_FILE` / `MINIKV_PASSWORD`. Exactly
+  one source may be given; two sources, an empty password or a password file with more than one
+  line stop the server with exit code 2.
+- Protected mode (`--protected-mode yes|no`, default `yes`): without a password, only clients on a
+  loopback address (IPv4, IPv6, IPv4-mapped) are accepted; others get a `-DENIED` error and are
+  disconnected. Warnings when the server accepts remote clients without a password.
+- TLS with the standard `ssl` module: `minikv serve --tls --tls-cert-file --tls-key-file`
+  (`MINIKV_TLS*` variables), TLS 1.2 minimum, 10-second handshake timeout; the server refuses to
+  start, before loading data, on a missing, mismatched or encrypted key.
+- Client side: `MiniKVClient(password=, username=, tls=, tls_ca_file=, tls_server_name=)` with
+  automatic `AUTH` on every new connection and `AuthenticationError`; certificate and host name
+  verification by default with no plaintext fallback. `minikv connect` and `minikv benchmark` take
+  `--askpass`, `--password-file`, `--tls`, `--tls-ca-file`, `--tls-server-name` and the matching
+  environment variables. The interactive shell keeps `AUTH` lines out of its history.
+- `minikv.auth` (`Secret`, `check_credentials`, `resolve_password`) and `minikv.tls`
+  (`TLSConfig`, context factories); `ServerConfig(password=, protected_mode=, tls=)`;
+  `Database.execute(..., session=)` with `minikv.commands.base.Session`; `NoAuthError`,
+  `WrongPassError`; `CommandSpec.no_auth`.
+- Tests: authentication (every registered command is checked for `NOAUTH`), protected mode with a
+  real non-loopback address, TLS (handshake, verification failures, timeouts, plaintext
+  rejection, shutdown with TLS clients), secret leaks into the AOF, snapshots and logs, CLI
+  password sources; differential tests against Redis for `AUTH`, `HELLO ... AUTH`, `NOAUTH`
+  ordering and protected mode; `redis-py` and `redis-cli` with a password and TLS.
+- `tests/tls/`: test-only certificates and keys with a script to regenerate them.
+
+### Changed
+
+- `HELLO` accepts `AUTH` and `SETNAME` options. `HELLO 2 AUTH` without its two arguments now
+  fails with Redis' `ERR Syntax error in HELLO option 'AUTH'` instead of `ERR syntax error`.
+- `minikv serve`, `connect` and `benchmark` no longer accept abbreviated options (for example
+  `--password` used to be expanded to `--password-file`, which reads a file named after the
+  password); a mistyped option is now an error.
+- Docker Compose publishes the port on `127.0.0.1` only and reads the password from the Compose
+  secret `minikv_password.txt` (kept out of Git by `.gitignore`). The image keeps protected
+  mode on: without a password it is reachable only from inside the container. The health check
+  reads the same password and TLS variables.
+- Closing a client connection on shutdown is bounded (2 seconds, then aborted), so a TLS client
+  that never answers the close does not delay the server's exit; connections close in parallel.
+- `scripts/docker_smoke_test.sh` also checks protected mode, authentication, TLS and that the
+  password never appears in the container logs.
+
+### Security
+
+- Passwords are wrapped in `Secret` (masked `repr` and `str`, not picklable, `==` compares
+  identity only) and are never written to the AOF, snapshots, logs or error messages.
+- These features follow Redis' behaviour and are tested, but they have not been audited; MiniKV
+  remains a learning project that is not meant for production data.
+
+### Architecture
+
+- Connections carry a `Session` that `Database.execute` checks before taking the lock; the embedded
+  API passes none and is unchanged. New modules `minikv.auth` and `minikv.tls`; the TLS context is
+  given to `asyncio.start_server`, so the event-loop design is unchanged.
+
 ## [0.8.0] - 2026-12-01
 
 _Memory Management and AOF Reliability._

@@ -14,6 +14,19 @@ from minikv.storage import InMemoryStorage
 from tests.helpers import ServerThread
 
 
+SECURITY_ENV = (
+    "MINIKV_PASSWORD", "MINIKV_PASSWORD_FILE", "MINIKV_TLS", "MINIKV_TLS_CERT_FILE",
+    "MINIKV_TLS_KEY_FILE", "MINIKV_TLS_CA_FILE", "MINIKV_TLS_SERVER_NAME",
+)
+"""Variables the CLI reads as defaults; a developer's own settings must not leak into tests."""
+
+
+@pytest.fixture(autouse=True)
+def _no_security_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in SECURITY_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def clock() -> ManualClock:
     """A manually controlled clock starting at a fixed timestamp."""

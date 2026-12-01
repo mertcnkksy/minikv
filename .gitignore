@@ -45,3 +45,6 @@ data/
 
 # Benchmark output
 benchmark-results.*
+
+# Docker Compose password file (see docker-compose.yml)
+minikv_password.txt

@@ -61,7 +61,8 @@ def test_duplicate_registration_fails() -> None:
 def test_default_registry_contents_and_order() -> None:
     registry = default_registry()
     assert registry.names() == [
-        "BGREWRITEAOF", "BGSAVE", "DBSIZE", "DECR", "DECRBY", "DEL", "ECHO", "EXISTS", "EXPIRE",
+        "AUTH", "BGREWRITEAOF", "BGSAVE", "DBSIZE", "DECR", "DECRBY", "DEL", "ECHO", "EXISTS",
+        "EXPIRE",
         "EXPIREAT", "EXPIRETIME", "FLUSHDB", "GET", "HDEL", "HELLO", "HEXISTS", "HGET",
         "HGETALL", "HINCRBY", "HKEYS", "HLEN", "HMGET", "HSET", "HVALS", "INCR", "INCRBY",
         "KEYS", "LASTSAVE", "LINDEX", "LLEN", "LPOP", "LPUSH", "LRANGE", "OBJECT", "PERSIST",
@@ -70,13 +71,19 @@ def test_default_registry_contents_and_order() -> None:
         "SDIFF", "SET", "SINTER", "SISMEMBER", "SMEMBERS", "SREM", "SUNION", "TTL", "TYPE",
     ]
     assert [spec.name for spec in registry] == registry.names()
-    assert len(registry) == 54
+    assert len(registry) == 55  # AUTH added in v0.9.0
 
 
 def test_default_registry_returns_independent_instances() -> None:
     first = default_registry()
     first.register(CommandSpec("EXTRA", _noop, 1, "s", "u"))
     assert "EXTRA" not in default_registry()
+
+
+def test_no_auth_flags_match_redis() -> None:
+    """Commands an unauthenticated connection may run (Redis' ``no-auth`` flag; QUIT is
+    handled by the connection itself)."""
+    assert sorted(spec.name for spec in default_registry() if spec.no_auth) == ["AUTH", "HELLO"]
 
 
 def test_denyoom_flags_match_redis() -> None:

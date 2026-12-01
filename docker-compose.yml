@@ -1,18 +1,34 @@
+# Before the first start, create the password file (one line, never commit it):
+#   python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
+#   chmod 644 minikv_password.txt   # Compose mounts it as is; the container's minikv user reads it
+#
 # docker compose up -d       start MiniKV with persistent storage
 # docker compose down        stop it gracefully (data is kept in the volume)
+#
+# Clients authenticate with that password, e.g.
+#   MINIKV_PASSWORD_FILE=minikv_password.txt minikv connect
 services:
   minikv:
     build: .
     image: minikv:0.8.0
     container_name: minikv
     ports:
-      - "6380:6380"
+      # Only this machine can connect; publish on another address only with TLS.
+      - "127.0.0.1:6380:6380"
+    environment:
+      MINIKV_PASSWORD_FILE: /run/secrets/minikv_password
+    secrets:
+      - minikv_password
     volumes:
       - minikv-data:/data
     command: ["--appendonly", "--appendfsync", "everysec"]
     restart: unless-stopped
     # Time allowed for the final fsync and snapshot before Docker kills the server.
     stop_grace_period: 30s
+
+secrets:
+  minikv_password:
+    file: ./minikv_password.txt
 
 volumes:
   minikv-data:

@@ -26,6 +26,7 @@ from contextlib import contextmanager
 import pytest
 
 from minikv import Database
+from minikv.auth import Secret
 from minikv.client import MiniKVClient
 from minikv.errors import ReplyError
 from minikv.responses import Response, SimpleString
@@ -57,6 +58,8 @@ def _redis_server(*options: str) -> Iterator[int]:
     def ready() -> bool:
         try:
             client.execute("PING")
+            return True
+        except ReplyError:  # e.g. NOAUTH with --requirepass: it is up
             return True
         except ConnectionError:
             return False
@@ -321,3 +324,147 @@ def test_oom_matches_redis(
         redis.execute("CONFIG", "SET", "maxmemory-policy", "noeviction")
         redis.close()
         minikv.close()
+
+
+# --- authentication and protected mode -------------------------------------------------------
+
+AUTH_PASSWORD = "test-only-password"
+
+AUTH_CASES = [
+    # Before authenticating: unknown commands and wrong arity are reported before NOAUTH.
+    ["GET", "k"], ["PING"], ["SET", "k", "v"], ["NOSUCH", "x"], ["GET"], ["FLUSHDB"],
+    ["KEYS", "*"], ["DBSIZE"], ["SAVE"], ["OBJECT", "FREQ", "k"], ["ECHO", "x"],
+    ["HELLO", "2", "AUTH", "default"], ["HELLO", "2", "FOO"], ["HELLO", "2", "auth"],
+    ["HELLO", "1"], ["HELLO", "x"], ["HELLO", "2", "SETNAME", "bad name"],
+    ["HELLO", "2", "AUTH", "default", "wrong"], ["HELLO", "2", "AUTH", "nouser", AUTH_PASSWORD],
+    ["AUTH"], ["AUTH", "a", "b", "c"], ["AUTH", "wrong"], ["AUTH", "default", "wrong"],
+    ["AUTH", "DEFAULT", AUTH_PASSWORD], ["AUTH", "nouser", AUTH_PASSWORD], ["GET", "k"],
+    # Authenticated: a later failed AUTH keeps the connection authenticated.
+    ["AUTH", AUTH_PASSWORD], ["GET", "k"], ["SET", "k", "v"], ["AUTH", "wrong"], ["GET", "k"],
+    ["auth", "default", AUTH_PASSWORD], ["DEL", "k"],
+]
+
+NO_PASSWORD_AUTH_CASES = [
+    ["AUTH", "x"], ["AUTH", ""], ["AUTH", "default", "x"], ["AUTH", "nouser", "x"],
+    ["AUTH", "a", "b", "c"], ["HELLO", "2", "AUTH", "nouser", "x"], ["GET", "k"],
+]
+
+HELLO_NOAUTH_REDIS_7 = (
+    "NOAUTH HELLO must be called with the client already authenticated, otherwise the HELLO "
+    "AUTH <user> <pass> option can be used to authenticate the client and select the RESP "
+    "protocol version at the same time"
+)
+"""Redis 7.0's wording; Redis 8 (and MiniKV) say ``HELLO <proto> AUTH <user> <pass>``."""
+
+
+def _compare(redis: MiniKVClient, minikv: MiniKVClient, commands: Sequence[Sequence[str]]) -> None:
+    for command in commands:
+        expected = _normalise(command, redis.pipeline([command])[0])
+        actual = _normalise(command, minikv.pipeline([command])[0])
+        assert actual == expected, f"{command}: Redis {expected!r}, MiniKV {actual!r}"
+
+
+def _redis_major(client: MiniKVClient) -> int:
+    info = client.execute("INFO", "server")
+    assert isinstance(info, str)
+    version = next(line for line in info.splitlines() if line.startswith("redis_version:"))
+    return int(version.split(":", 1)[1].split(".")[0])
+
+
+def test_authentication_matches_redis(server_factory: Callable[..., ServerThread]) -> None:
+    with _redis_server("--requirepass", AUTH_PASSWORD) as port:
+        redis = MiniKVClient(port=port)
+        minikv = MiniKVClient(port=server_factory(password=Secret(AUTH_PASSWORD)).port)
+        _compare(redis, minikv, AUTH_CASES)
+        # Pipelined on fresh connections: refused, authenticated, then accepted.
+        redis.close()
+        minikv.close()
+        batch = [["GET", "k"], ["AUTH", AUTH_PASSWORD], ["SET", "k", "1"], ["INCR", "k"]]
+        expected = [_normalise(c, r) for c, r in zip(batch, redis.pipeline(batch), strict=True)]
+        actual = [_normalise(c, r) for c, r in zip(batch, minikv.pipeline(batch), strict=True)]
+        assert actual == expected
+        redis.close()
+        minikv.close()
+
+
+def test_hello_without_authentication_matches_redis(
+    server_factory: Callable[..., ServerThread],
+) -> None:
+    from minikv.commands.server import HELLO_NOAUTH
+
+    with _redis_server("--requirepass", AUTH_PASSWORD) as port:
+        redis = MiniKVClient(port=port)
+        minikv = MiniKVClient(port=server_factory(password=Secret(AUTH_PASSWORD)).port)
+        for command in (["HELLO"], ["HELLO", "2"], ["HELLO", "2", "SETNAME", "app"]):
+            redis_reply = redis.pipeline([command])[0]
+            minikv_reply = minikv.pipeline([command])[0]
+            assert str(minikv_reply) == f"NOAUTH {HELLO_NOAUTH}"
+            redis.close()
+            with MiniKVClient(port=port, password=AUTH_PASSWORD) as admin:
+                major = _redis_major(admin)
+            # A documented wording difference between Redis versions, not a MiniKV choice.
+            expected = f"NOAUTH {HELLO_NOAUTH}" if major >= 8 else HELLO_NOAUTH_REDIS_7
+            assert str(redis_reply) == expected
+        redis.close()
+        minikv.close()
+
+
+def test_authentication_without_password_matches_redis(
+    redis_port: int, server: ServerThread
+) -> None:
+    redis = MiniKVClient(port=redis_port)
+    minikv = MiniKVClient(port=server.port)
+    _compare(redis, minikv, NO_PASSWORD_AUTH_CASES)
+    redis.close()
+    minikv.close()
+
+
+def _non_loopback_ipv4() -> str:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))  # sends nothing
+        address = probe.getsockname()[0]
+    assert not address.startswith("127."), "differential tests need a non-loopback interface"
+    return address
+
+
+def _first_reply(host: str, port: int, data: bytes) -> bytes:
+    import socket
+
+    with socket.create_connection((host, port), timeout=5) as sock:
+        sock.sendall(data)
+        reply = b""
+        while not reply.endswith(b"\r\n"):
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            reply += chunk
+        return reply
+
+
+@pytest.mark.parametrize(
+    ("redis_options", "minikv_config", "kind"),
+    [
+        ([], {}, "-DENIED "),  # no password: refused, whatever the bind address
+        (["--requirepass", AUTH_PASSWORD], {"password": Secret(AUTH_PASSWORD)}, "-NOAUTH "),
+        (["--protected-mode", "no"], {"protected_mode": False}, "+PONG"),
+    ],
+)
+def test_protected_mode_matches_redis(
+    server_factory: Callable[..., ServerThread],
+    redis_options: list[str],
+    minikv_config: dict[str, object],
+    kind: str,
+) -> None:
+    remote = _non_loopback_ipv4()
+    with _redis_server("--bind", "0.0.0.0", *redis_options) as port:
+        redis_reply = _first_reply(remote, port, b"PING\r\n")
+    minikv = server_factory(host="0.0.0.0", **minikv_config)
+    minikv_reply = _first_reply(remote, minikv.port, b"PING\r\n")
+    # The DENIED texts differ on purpose (Redis suggests CONFIG SET, which MiniKV lacks);
+    # what is compared is the outcome.
+    assert redis_reply.startswith(kind.encode()), redis_reply
+    assert minikv_reply.startswith(kind.encode()), minikv_reply
+    if kind != "-DENIED ":
+        assert minikv_reply == redis_reply
