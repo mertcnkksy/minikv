@@ -13,12 +13,21 @@ import pytest
 
 from minikv import Database
 from minikv.errors import PersistenceError
-from minikv.persistence import AppendOnlyFile, FsyncPolicy, PersistenceConfig, PersistenceManager, load_aof
+from minikv.persistence import (
+    AOF_HEADER,
+    AppendOnlyFile,
+    FsyncPolicy,
+    PersistenceConfig,
+    PersistenceManager,
+    load_aof,
+)
 from minikv.protocol import encode_command
 from minikv.server.group_commit import GroupCommitter
 from tests.helpers import ServerThread, connect, recv_exactly, recv_until_closed, wait_for
 
 Factory = Callable[..., ServerThread]
+
+HEADER_SIZE = len(encode_command(AOF_HEADER))
 
 
 @pytest.fixture
@@ -45,11 +54,11 @@ def test_deferred_append_waits_for_commit(tmp_path: Path, fsyncs: list[int]) -> 
     assert not aof.needs_commit
     for i in range(50):
         aof.append([["SET", "k", str(i)]])
-    assert path.stat().st_size == 0  # still in the process buffer
+    assert path.stat().st_size == HEADER_SIZE  # writes still in the process buffer
     assert fsyncs == [] and aof.needs_commit
     aof.commit()
     assert len(fsyncs) == 1  # one fsync for fifty writes
-    assert path.stat().st_size == aof.size > 0
+    assert path.stat().st_size == aof.size > HEADER_SIZE
     assert not aof.needs_commit
     aof.commit()  # nothing pending: no extra fsync
     assert len(fsyncs) == 1
@@ -64,9 +73,9 @@ def test_deferred_commit_flushes_without_fsync(
     aof = AppendOnlyFile(path, policy, deferred=True, monotonic=lambda: 0.0)
     aof.open()
     aof.append([["SET", "k", "v"]])
-    assert aof.needs_commit and path.stat().st_size == 0
+    assert aof.needs_commit and path.stat().st_size == HEADER_SIZE
     aof.commit()
-    assert path.stat().st_size > 0 and not aof.needs_commit
+    assert path.stat().st_size > HEADER_SIZE and not aof.needs_commit
     assert fsyncs == []  # the policy, not the commit, decides when to fsync
     aof.close()
 

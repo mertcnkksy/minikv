@@ -47,11 +47,15 @@ class CommandContext:
         storage: The storage backend holding the data.
         clock: The time source; handlers must never call :mod:`time` directly.
         persistence: Persistence controls, or ``None`` for a pure in-memory database.
+        loading: Whether commands are being replayed from disk. Like Redis, a
+            replayed command never deletes a key because an expiry time it
+            sets is already in the past; the key expires after loading.
     """
 
     storage: StorageBackend
     clock: Clock
     persistence: PersistenceControl | None = None
+    loading: bool = False
     _propagate: list[list[str]] | None = field(default=None, repr=False)
 
     def now_ms(self) -> int:

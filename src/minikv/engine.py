@@ -11,6 +11,13 @@ listeners* (such as the append-only file) with a time-independent form of
 the command. Execution and notification happen under one lock, so the order
 of logged writes always matches the order in which they were applied.
 
+Keys removed because they expired, lazily by a command or actively by the
+periodic purge, are logged as ``DEL`` before anything a later command logs,
+as Redis does. While data is loaded from disk (:meth:`Database.loading`)
+nothing expires, so a replayed command sees each key exactly as it did when
+it first ran; keys past their expiry are purged when loading ends. Together
+this makes replaying the append-only file independent of the clock.
+
 When a memory limit is configured, the engine enforces it before every
 command, as Redis does: it evicts keys chosen by the storage backend until
 the estimated memory is under the limit, logs each evicted key as ``DEL``,
@@ -75,6 +82,7 @@ class Database:
             raise ValueError("clock must match the clock of the provided storage backend")
         elif memory is not None:
             storage.memory_config = memory
+        storage.record_expired = True  # logged as DEL; see the module documentation
         self._storage: StorageBackend = storage
         self._registry: CommandRegistry = registry if registry is not None else default_registry()
         self._context = CommandContext(storage=storage, clock=storage.clock)
@@ -125,19 +133,38 @@ class Database:
             return self._evicted_keys
 
     @contextmanager
-    def loading(self) -> Iterator[None]:
-        """Suspend the memory limit while data is restored from disk.
+    def loading(self, *, expire: bool = False) -> Iterator[None]:
+        """Restore data from disk: suspend the memory limit and, by default, expiry.
 
         Like Redis, MiniKV neither evicts nor refuses commands while loading;
-        the limit is enforced again by the first command afterwards.
+        the limit is enforced again by the first command afterwards. Keys do
+        not expire while loading either, and a replayed ``EXPIRE`` whose time
+        has passed sets the expiry instead of deleting the key, so every
+        replayed command sees the key as it was when it first ran. When the
+        outermost ``loading()`` ends, keys past their expiry are removed; they
+        are logged as ``DEL`` the next time the engine notifies its write
+        listeners (call :meth:`remove_expired` after attaching them).
+
+        Args:
+            expire: Let keys expire against the current time while loading, as
+                MiniKV 0.7.0 and earlier did. Only for replaying old
+                append-only files on explicit request.
         """
         with self._lock:
             self._loading += 1
+            outermost = self._loading == 1
+            if outermost:
+                self._storage.expiry_paused = not expire
+                self._context.loading = not expire
         try:
             yield
         finally:
             with self._lock:
                 self._loading -= 1
+                if outermost:
+                    self._storage.expiry_paused = False
+                    self._context.loading = False
+                    self._storage.remove_expired()
 
     @property
     def persistence(self) -> PersistenceControl | None:
@@ -159,13 +186,32 @@ class Database:
             if listener in self._listeners:
                 self._listeners.remove(listener)
 
+    def remove_expired(self) -> int:
+        """Purge keys whose expiry time has passed and log them as ``DEL``.
+
+        The server calls this periodically (active expiration).
+
+        Returns:
+            The number of keys removed.
+        """
+        with self._lock:
+            removed = self._storage.remove_expired()
+            expired = self._storage.take_expired()
+            if expired and self._listeners:
+                logged = [["DEL", key] for key in expired]
+                for listener in list(self._listeners):
+                    listener(logged)
+            return removed
+
     def execute(self, *command: str) -> Response:
         """Execute a single tokenised command.
 
         Before dispatching, keys whose expiry has passed are purged
         (active expiration), so memory is reclaimed even for keys that are
         never read again. Then the memory limit, if any, is enforced by
-        evicting keys (see the module documentation).
+        evicting keys (see the module documentation). Keys that expired are
+        passed to the write listeners as ``DEL`` ahead of the command itself,
+        even when the command fails.
 
         Args:
             *command: The command name followed by its arguments,
@@ -196,23 +242,36 @@ class Database:
         spec.validate_arity(len(command))
 
         with self._lock:
-            self._storage.remove_expired()
-            maxmemory = self._storage.memory_config.maxmemory
-            if (
-                maxmemory
-                and self._storage.used_memory > maxmemory
-                and not self._loading
-                and not self._evict(maxmemory)
-                and spec.denyoom
-            ):
-                raise OutOfMemoryError()
-            dirty_before = self._storage.dirty
-            self._context.reset_propagation()
-            response = spec.handler(self._context, args)
-            if self._listeners and self._storage.dirty != dirty_before:
-                logged = self._context.propagation(command)
-                for listener in list(self._listeners):
-                    listener(logged)
+            storage = self._storage
+            storage.remove_expired()
+            dirty_before = -1
+            try:
+                maxmemory = storage.memory_config.maxmemory
+                if (
+                    maxmemory
+                    and storage.used_memory > maxmemory
+                    and not self._loading
+                    and not self._evict(maxmemory)
+                    and spec.denyoom
+                ):
+                    raise OutOfMemoryError()
+                dirty_before = storage.dirty
+                self._context.reset_propagation()
+                response = spec.handler(self._context, args)
+            except BaseException:
+                dirty_before = -1  # a failed command is never logged
+                raise
+            finally:
+                expired = storage.take_expired()  # always taken, so none is logged late
+                if self._listeners:
+                    changed = dirty_before >= 0 and storage.dirty != dirty_before
+                    if expired or changed:
+                        # Expired keys first: the command ran after they were gone.
+                        logged = [["DEL", key] for key in expired]
+                        if changed:
+                            logged += self._context.propagation(command)
+                        for listener in list(self._listeners):
+                            listener(logged)
             return response
 
     def _evict(self, maxmemory: int) -> bool:
@@ -233,8 +292,9 @@ class Database:
             if key is None:
                 within_limit = False
                 break
-            storage.delete(key)
-            evicted.append(["DEL", key])
+            if storage.delete(key):
+                evicted.append(["DEL", key])
+            # else: the key had expired; it is logged with the other expired keys
         if evicted:
             self._evicted_keys += len(evicted)
             for listener in list(self._listeners):

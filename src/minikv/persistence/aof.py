@@ -16,6 +16,16 @@ Durability is controlled by the fsync policy, mirroring Redis' ``appendfsync``:
 In every mode data reaches the OS before the client gets its reply, so a
 crash of the MiniKV process alone never loses acknowledged writes.
 
+File format
+-----------
+Since 0.8.0 every file starts with the header command ``MINIKV-AOF 2``. A
+version 2 log also contains a ``DEL`` for every key that expired, so it is
+replayed with expiry paused and does not depend on when it is loaded (see
+:mod:`minikv.engine`). Files without the header were written by MiniKV
+0.4.0-0.7.0 (version 1): they lack those ``DEL`` entries and are replayed by
+:mod:`minikv.persistence.legacy`, then converted. This module never appends
+to a version 1 file.
+
 Group commit
 ------------
 By default every append is flushed to the OS immediately and, under
@@ -46,6 +56,57 @@ from minikv.protocol import RequestParser, encode_command
 logger = logging.getLogger("minikv.persistence")
 
 _READ_CHUNK = 1024 * 1024
+
+AOF_VERSION = 2
+"""Format version written by this MiniKV (see the module documentation)."""
+
+LEGACY_AOF_VERSION = 1
+"""Format of files written by MiniKV 0.4.0-0.7.0 (no header)."""
+
+HEADER_COMMAND = "MINIKV-AOF"
+"""Name of the header command; never a real command, so never logged by mistake."""
+
+AOF_HEADER: tuple[str, str] = (HEADER_COMMAND, str(AOF_VERSION))
+
+_HEADER_PREFIX = encode_command([HEADER_COMMAND, "0"])[: -len("$1\r\n0\r\n")]
+"""Encoded header up to its version argument: ``*2\r\n$10\r\nMINIKV-AOF\r\n``."""
+
+
+def aof_version(path: Path) -> int | None:
+    """Return the format version of an append-only file without reading it all.
+
+    Returns:
+        :data:`AOF_VERSION` (or a newer version number) for a file with a
+        header, :data:`LEGACY_AOF_VERSION` for a file without one, and ``None``
+        for a missing or empty file, or one that ends inside its header (a crash
+        while creating it), which hold no commands.
+
+    Raises:
+        PersistenceError: If the header is malformed.
+    """
+    try:
+        with open(path, "rb") as handle:
+            start = handle.read(len(_HEADER_PREFIX) + 64)
+    except FileNotFoundError:
+        return None
+    if not start:
+        return None
+    if not start.startswith(_HEADER_PREFIX):
+        if _HEADER_PREFIX.startswith(start):
+            return None  # cut off inside the header
+        return LEGACY_AOF_VERSION
+    parser = RequestParser()
+    parser.feed(start)
+    try:
+        command = parser.next_command()
+    except ProtocolError as exc:
+        raise PersistenceError(f"append-only file {path} has a malformed header") from exc
+    if command is None:
+        return None  # cut off inside the header
+    version = command[1]
+    if not version.isdigit() or int(version) < AOF_VERSION:
+        raise PersistenceError(f"append-only file {path} has an invalid version: {version!r}")
+    return int(version)
 
 
 class FsyncPolicy(enum.StrEnum):
@@ -95,11 +156,29 @@ class AppendOnlyFile:
     # -- lifecycle --------------------------------------------------------------
 
     def open(self) -> None:
-        """Open the file for appending, creating it (and its directory) if needed."""
+        """Open the file for appending, creating it (and its directory) if needed.
+
+        An empty file first gets the format header.
+
+        Raises:
+            PersistenceError: If the file has another format version; old
+                files must be converted first (see :class:`PersistenceManager`).
+        """
         with self._lock:
             if self._file is None:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                self._file = open(self.path, "ab")
+                version = aof_version(self.path)
+                if version not in (None, AOF_VERSION):
+                    raise PersistenceError(
+                        f"cannot append to {self.path}: it has format version {version}, "
+                        f"this MiniKV writes version {AOF_VERSION}"
+                    )
+                handle = open(self.path, "ab")
+                if handle.tell() == 0 or version is None:
+                    handle.truncate(0)  # drop a header cut off by a crash
+                    handle.write(encode_command(AOF_HEADER))
+                    handle.flush()  # the first fsync of an append covers it
+                self._file = handle
                 self._last_fsync = self._monotonic()
 
     def close(self) -> None:
@@ -254,13 +333,23 @@ def write_commands(handle: BinaryIO, commands: Iterable[Sequence[str]]) -> None:
         handle.write(encode_command(command))
 
 
+def write_aof(handle: BinaryIO, commands: Iterable[Sequence[str]]) -> None:
+    """Write a complete version 2 append-only file: the header, then ``commands``."""
+    handle.write(encode_command(AOF_HEADER))
+    write_commands(handle, commands)
+
+
 def load_aof(
     path: Path,
     execute: Callable[..., object],
     *,
     allow_truncated: bool = True,
+    repair: bool = True,
 ) -> int:
     """Replay an append-only file.
+
+    A leading format header is checked and skipped; choosing how to replay
+    each format (see :func:`aof_version`) is up to the caller.
 
     Args:
         path: The log to replay.
@@ -268,24 +357,39 @@ def load_aof(
         allow_truncated: If the last command is incomplete (for example after
             a crash mid-write), drop it and truncate the file so later appends
             start on a clean boundary. If false, raise instead.
+        repair: Truncate such a file in place. Pass ``False`` to leave the file
+            untouched (the caller rewrites it, as when converting an old file).
 
     Returns:
         The number of commands replayed.
 
     Raises:
         PersistenceError: If the file is corrupted, truncated (when not
-            allowed), or contains a command that fails.
+            allowed), contains a command that fails, or has a format version
+            newer than this MiniKV understands.
     """
     parser = RequestParser()
     replayed = 0
     fed = 0
     valid_offset = 0
+    first = True
     with open(path, "rb") as handle:
         while chunk := handle.read(_READ_CHUNK):
             parser.feed(chunk)
             fed += len(chunk)
             try:
                 while (command := parser.next_command()) is not None:
+                    if first and command and command[0] == HEADER_COMMAND:
+                        first = False
+                        if command[1:] != [str(AOF_VERSION)]:
+                            raise PersistenceError(
+                                f"append-only file {path} has format version "
+                                f"{' '.join(command[1:])!r}; this MiniKV reads versions "
+                                f"{LEGACY_AOF_VERSION} and {AOF_VERSION}"
+                            )
+                        valid_offset = fed - parser.buffered
+                        continue
+                    first = False
                     try:
                         execute(*command)
                     except MiniKVError as exc:
@@ -307,10 +411,13 @@ def load_aof(
                 f"append-only file {path} ends with an incomplete command ({lost} bytes)"
             )
         logger.warning(
-            "append-only file %s ends with an incomplete command; truncating %d byte(s)",
+            "append-only file %s ends with an incomplete command; %s %d byte(s)",
             path,
+            "truncating" if repair else "ignoring",
             lost,
         )
+        if not repair:
+            return replayed
         with open(path, "r+b") as handle:
             handle.truncate(valid_offset)
             handle.flush()

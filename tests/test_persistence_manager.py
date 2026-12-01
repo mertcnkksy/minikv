@@ -13,7 +13,12 @@ import minikv.persistence.manager as manager_module
 from minikv import Database
 from minikv.clock import ManualClock
 from minikv.errors import CommandError, PersistenceError
-from minikv.persistence import PersistenceConfig, PersistenceManager, read_snapshot
+from minikv.persistence import (
+    AOF_HEADER,
+    PersistenceConfig,
+    PersistenceManager,
+    read_snapshot,
+)
 from minikv.protocol import encode_command
 
 Opener = Callable[..., tuple[Database, PersistenceManager]]
@@ -292,7 +297,7 @@ def test_background_rewrite_compacts_and_keeps_concurrent_writes(
 
     data = (tmp_path / "appendonly.aof").read_bytes()
     assert len(data) < size_before / 10
-    assert data.startswith(encode_command(["SET", "counter", "199"]))
+    assert data.startswith(encode_command(AOF_HEADER) + encode_command(["SET", "counter", "199"]))
     db2, _ = open_db(aof_enabled=True)
     assert db2.execute("KEYS", "*") == ["after", "counter", "during"]
     assert db2.execute("GET", "counter") == "199"

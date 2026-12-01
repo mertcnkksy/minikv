@@ -76,7 +76,8 @@ src/minikv/
 ├── storage/           # base.py (StorageBackend), memory.py (dict + expiry heap + eviction
 │                      # metadata), eviction.py (MemoryConfig, policies, LFU, pool),
 │                      # values.py (Value = str | dict | deque | set, size estimates)
-├── persistence/       # manager.py, snapshot.py (format v2), aof.py, fileutil.py
+├── persistence/       # manager.py, snapshot.py (format v2), aof.py (format v2 header),
+│                      # legacy.py (replay of 0.4-0.7 AOFs), fileutil.py
 ├── protocol/          # parser.py (inline), resp.py (RESP2 encode/parse) — no sockets
 ├── server/            # server.py, connection.py, group_commit.py, shutdown.py
 ├── cli/               # app.py (minikv / serve / connect / benchmark), repl.py, formatting.py
@@ -168,8 +169,11 @@ embedded shell uses the same `Database.execute` path.
   pool; evictions logged as `DEL`; no eviction while loading; `maxmemory` limits an estimate of
   the dataset (`sys.getsizeof` + bookkeeping allowance), maintained only while a limit is set.
 - Persistence: only commands that changed the dirty counter are logged; relative expiry is
-  logged as absolute time; replies wait for group commit; AOF rewrite emits containers in
-  batches of 64 elements plus `PEXPIREAT`.
+  logged as absolute time; expired keys are logged as `DEL` and loading pauses expiry (as in
+  Redis), so AOF replay never depends on the clock; AOF format version 2 (header
+  `MINIKV-AOF 2`), version 1 files are analysed, refused when not exactly restorable
+  (`--aof-legacy-replay strict`), backed up and converted; replies wait for group commit; AOF
+  rewrite emits containers in batches of 64 elements plus `PEXPIREAT`.
 - Default port 6380 so MiniKV can run beside a real Redis.
 
 ## Environment notes for Claude sessions

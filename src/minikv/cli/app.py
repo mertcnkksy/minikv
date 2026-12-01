@@ -157,6 +157,12 @@ def build_parser() -> argparse.ArgumentParser:
     persistence.add_argument("--appendfsync", default="everysec",
                              choices=["always", "everysec", "no"],
                              help="append-only file fsync policy (default: everysec)")
+    persistence.add_argument("--aof-legacy-replay", default="strict",
+                             choices=["strict", "assume-alive", "previous"],
+                             help="for an append-only file of MiniKV 0.7.0 or earlier that "
+                                  "cannot be restored exactly: refuse to start (strict), apply "
+                                  "undecidable commands to the key as it was (assume-alive), or "
+                                  "replay it as 0.7.0 did (previous) (default: strict)")
     memory = serve.add_argument_group("memory limit and eviction")
     memory.add_argument("--maxmemory", type=_memory_size, default=0, metavar="SIZE",
                         help="limit for the estimated dataset size, e.g. 100mb or 1gb "
@@ -226,6 +232,7 @@ def _run_serve(args: argparse.Namespace) -> int:
         aof_enabled=args.appendonly,
         aof_filename=args.appendfilename,
         aof_fsync=args.appendfsync,
+        aof_legacy_replay=args.aof_legacy_replay,
     )
     memory = MemoryConfig(
         maxmemory=args.maxmemory,

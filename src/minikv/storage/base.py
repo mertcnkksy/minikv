@@ -175,6 +175,43 @@ class StorageBackend(ABC):
             The number of keys removed.
         """
 
+    # -- expiry control for persistence -------------------------------------------
+
+    @property
+    @abstractmethod
+    def expiry_paused(self) -> bool:
+        """Whether keys are currently exempt from expiring.
+
+        While paused, a key whose expiry time has passed stays visible and
+        :meth:`remove_expired` removes nothing; expiry times are kept. Used
+        while data is loaded from disk, like Redis, so that a replayed command
+        sees the key exactly as it did when it first ran.
+        """
+
+    @expiry_paused.setter
+    @abstractmethod
+    def expiry_paused(self, paused: bool) -> None: ...
+
+    @property
+    @abstractmethod
+    def record_expired(self) -> bool:
+        """Whether keys removed because they expired are remembered for :meth:`take_expired`."""
+
+    @record_expired.setter
+    @abstractmethod
+    def record_expired(self, enabled: bool) -> None: ...
+
+    @abstractmethod
+    def take_expired(self) -> list[str]:
+        """Return the keys removed by expiry (lazily or actively) since the last call.
+
+        The keys come in removal order and are forgotten once returned. The
+        engine logs them as ``DEL``, as Redis does, so that replaying the
+        append-only file never depends on the clock. Only recorded while
+        :attr:`record_expired` is on, so a backend used on its own never
+        accumulates them.
+        """
+
     # -- memory accounting and eviction -------------------------------------------
 
     @property

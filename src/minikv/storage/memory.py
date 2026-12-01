@@ -22,6 +22,10 @@ Sizes are only maintained while a memory limit is set, because measuring
 every write costs time and nothing else needs the running total. Without a
 limit, :attr:`InMemoryStorage.used_memory` is computed on demand; setting a
 limit later measures every key once.
+
+Expiry can be paused while data is loaded from disk, and keys removed by
+expiry can be recorded so that the engine logs them as ``DEL`` (see
+:meth:`InMemoryStorage.take_expired`).
 """
 
 from __future__ import annotations
@@ -124,13 +128,16 @@ class InMemoryStorage(StorageBackend):
         self._sizing = self._memory.limited
         self._pool = EvictionPool()
         self._dirty = 0
+        self._expiry_paused = False
+        self._record_expired = False
+        self._expired: list[str] = []  # keys removed by expiry, while recording
         self._lock = threading.RLock()
 
     # -- internal helpers (call with the lock held) ---------------------------
 
     def _is_due(self, key: str, now: int) -> bool:
         expire_at = self._expires.get(key)
-        return expire_at is not None and expire_at <= now
+        return expire_at is not None and expire_at <= now and not self._expiry_paused
 
     def _remove(self, key: str) -> None:
         meta = self._meta.pop(key, None)
@@ -159,6 +166,8 @@ class InMemoryStorage(StorageBackend):
         now = self._clock.time_ms()
         if self._is_due(key, now):
             self._remove(key)
+            if self._record_expired:
+                self._expired.append(key)
         return now
 
     def _track_expiry(self, key: str, expire_at: int) -> None:
@@ -380,14 +389,47 @@ class InMemoryStorage(StorageBackend):
 
     def remove_expired(self) -> int:
         with self._lock:
+            if self._expiry_paused:
+                return 0
             now = self._clock.time_ms()
             removed = 0
             while self._heap and self._heap[0][0] <= now:
                 expire_at, key = heapq.heappop(self._heap)
                 if self._expires.get(key) == expire_at:
                     self._remove(key)
+                    if self._record_expired:
+                        self._expired.append(key)
                     removed += 1
             return removed
+
+    # -- expiry control for persistence --------------------------------------------
+
+    @property
+    def expiry_paused(self) -> bool:
+        return self._expiry_paused
+
+    @expiry_paused.setter
+    def expiry_paused(self, paused: bool) -> None:
+        with self._lock:
+            self._expiry_paused = bool(paused)
+
+    @property
+    def record_expired(self) -> bool:
+        return self._record_expired
+
+    @record_expired.setter
+    def record_expired(self, enabled: bool) -> None:
+        with self._lock:
+            self._record_expired = bool(enabled)
+            if not enabled:
+                self._expired = []
+
+    def take_expired(self) -> list[str]:
+        if not self._expired:  # fast path for every command; callers hold the engine lock
+            return []
+        with self._lock:
+            expired, self._expired = self._expired, []
+            return expired
 
     # -- memory accounting and eviction ------------------------------------------
 

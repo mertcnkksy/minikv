@@ -58,7 +58,18 @@ python benchmarks/run_benchmarks.py --requests 5000
 ## Persistence Rules
 
 - A command is logged only if it changed `storage.dirty`. Every storage mutation that changes
-  the dataset must increment `dirty`; removals caused by expiry must not.
+  the dataset must increment `dirty`; removals caused by expiry must not. Expired keys are
+  logged separately: the storage records them (`take_expired()`) and the engine logs them as
+  `DEL` ahead of the command's own entry, even when the command fails. Purge expired keys through
+  `Database.remove_expired()`, never `storage.remove_expired()` directly outside the engine.
+- Replay never depends on the clock: `Database.loading()` pauses expiry and sets
+  `ctx.loading`; a handler must not delete a key because an expiry time is in the past while
+  `ctx.loading` is true (see the `EXPIRE` family). Test new time-dependent behaviour with a
+  restart after the expiry (`tests/test_aof_expiry.py`).
+- The AOF starts with the header `MINIKV-AOF <version>`. Changing what is logged in a way older
+  files cannot replay requires a new version, and old versions must stay loadable (version 1 is
+  handled by `persistence/legacy.py`, which must never report a key as exact unless it is).
+  Never append to a file of another version.
 - A handler whose effect depends on the current time **must** call `ctx.propagate_as(...)` with
   an equivalent absolute-time command (see `cmd_set` and the `EXPIRE` family). Forgetting this
   makes AOF replay produce different data — add a test in `tests/test_propagation.py`.

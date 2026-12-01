@@ -9,7 +9,7 @@ import pytest
 
 from minikv import Database
 from minikv.errors import PersistenceError
-from minikv.persistence import AppendOnlyFile, FsyncPolicy, load_aof
+from minikv.persistence import AOF_HEADER, AppendOnlyFile, FsyncPolicy, load_aof
 from minikv.protocol import encode_command
 
 
@@ -40,7 +40,8 @@ def test_append_writes_resp(tmp_path: Path) -> None:
     aof.append([["SET", "k", "v"], ["DEL", "x"]])
     aof.close()
     data = (tmp_path / "sub" / "a.aof").read_bytes()
-    assert data == encode_command(["SET", "k", "v"]) + encode_command(["DEL", "x"])
+    expected = encode_command(["SET", "k", "v"]) + encode_command(["DEL", "x"])
+    assert data == encode_command(AOF_HEADER) + expected
     assert aof.size == len(data) and not aof.is_open
 
 

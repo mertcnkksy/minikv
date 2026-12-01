@@ -9,7 +9,8 @@ import pytest
 from minikv import Database
 from minikv.clock import ManualClock
 from minikv.errors import CommandError
-from minikv.persistence import PersistenceConfig, PersistenceManager
+from minikv.persistence import AOF_HEADER, PersistenceConfig, PersistenceManager
+from minikv.protocol import encode_command
 from minikv.responses import OK, SimpleString
 
 
@@ -70,4 +71,4 @@ def test_persistence_commands_are_not_logged(tmp_path: Path, clock: ManualClock)
     db.execute("SAVE")
     db.execute("LASTSAVE")
     manager.close()
-    assert (tmp_path / "appendonly.aof").read_bytes() == b""
+    assert (tmp_path / "appendonly.aof").read_bytes() == encode_command(AOF_HEADER)

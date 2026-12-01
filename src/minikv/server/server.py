@@ -237,7 +237,7 @@ class MiniKVServer:
             await asyncio.sleep(self.config.expiry_interval)
             try:
                 with self.database.lock:
-                    removed = self.database.storage.remove_expired()
+                    removed = self.database.remove_expired()
                 if removed:
                     logger.debug("active expiry removed %d key(s)", removed)
                 if self.persistence is not None:

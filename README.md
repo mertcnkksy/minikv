@@ -196,6 +196,7 @@ minikv
 | `--appendonly`       | off                        | Log every write to the append-only file             |
 | `--appendfilename`   | `appendonly.aof`           | Append-only file name                               |
 | `--appendfsync`      | `everysec`                 | `always`, `everysec` or `no`                        |
+| `--aof-legacy-replay`| `strict`                   | For an AOF of MiniKV 0.7.0 or earlier: `strict`, `assume-alive` or `previous` (see [Upgrading from 0.7.0](#upgrading-from-070)) |
 | `--maxmemory SIZE`   | `0` (no limit)             | Memory limit, e.g. `100mb`, `1gb` (see [Memory Limit](#memory-limit-and-eviction)) |
 | `--maxmemory-policy` | `noeviction`               | Eviction policy at the limit                        |
 | `--maxmemory-samples`| `5`                        | Keys sampled per eviction (1–64)                    |
@@ -358,7 +359,13 @@ safe: the log is first created from the loaded data.
   never touch the log.
 - **Time-independent log entries.** Relative expiry is rewritten to absolute time before logging:
   `SET k v EX 60` becomes `SET k v PXAT <unix-ms>` and `EXPIRE k 60` becomes `PEXPIREAT k <unix-ms>`.
-  Replaying the log a week later therefore reproduces exactly the right expiry times.
+- **Expired keys are logged, and loading never expires anything** (since 0.8.0, as in Redis). When a
+  key expires, whether a command finds it (lazy expiry) or the periodic purge removes it (active
+  expiry), a `DEL` is logged before anything a later command logs. While the AOF is replayed,
+  keys do not expire and an `EXPIRE` whose time has passed sets the expiry instead of deleting the
+  key, so every replayed command sees the key exactly as it did when it first ran. Keys past their
+  expiry are removed when loading ends, before clients are accepted, and logged as `DEL` too.
+  Replaying the log a week later therefore reproduces exactly the dataset of the last run.
 - **Ordered logging.** Executing a command and logging it happen under one lock, so the log order
   always matches the execution order.
 - **Group commit.** The server shares one flush (and, under `always`, one `fsync`) among all writes
@@ -374,6 +381,63 @@ safe: the log is first created from the loaded data.
   corrupted. If the last AOF command was cut off by a crash, it is dropped and the file is truncated
   to the last complete command (like Redis' `aof-load-truncated yes`); corruption elsewhere stops the
   server instead of silently losing data.
+- **Versioned AOF.** Since 0.8.0 the log starts with the header command `MINIKV-AOF 2`. A file
+  with a newer version is refused, MiniKV never appends to a file of another version, and a file
+  without the header was written by MiniKV 0.7.0 or earlier (see below). MiniKV 0.7.0 cannot read
+  the new format (it stops with `unknown command 'MINIKV-AOF'`), so downgrading needs a snapshot
+  or a backup.
+
+### Upgrading from 0.7.0
+
+MiniKV 0.4.0–0.7.0 did not log a `DEL` when a key expired and replayed the AOF against the current
+clock. After a restart, a key whose TTL had passed could come back **without a TTL** (`SET n 5 PX
+1000`, `INCR n`, restart later: `n` was `"1"` instead of gone), and a later write of another type
+could make the file impossible to load (`WRONGTYPE`). The data in memory was always right; only the
+restart was wrong.
+
+**Recommended:** while the old server is still running, run `BGREWRITEAOF`, wait until the log says
+the rewrite finished, then stop it and start 0.8.0. A rewritten log holds only the current dataset,
+so it always converts exactly. (Restarting the *old* version first would not help: its replay is
+the bug.)
+
+Otherwise 0.8.0 analyses the old file when it loads it. Only commands that create a key if it is
+missing (`INCR`/`DECR`/`INCRBY`/`DECRBY`, `HSET`, `HINCRBY`, `LPUSH`, `RPUSH`, `SADD`,
+`SET ... KEEPTTL`) on a key whose expiry has passed by the time of the upgrade are affected, because
+the old file does not say whether they ran before or after that expiry. MiniKV decides them from
+what the file does guarantee — a later `PEXPIREAT` to a time before that expiry, a later
+`LPOP`/`HDEL`/... on another such key, a command that would fail unless the key had expired — and
+a key needs no decision when a later `SET`, `DEL` or `FLUSHDB` replaced it, or a later,
+already-passed expiry removed it anyway. Then:
+
+- **The file can be restored exactly** (no affected command, or all decided): it is loaded, kept as
+  `appendonly.aof.v1.bak` (`.v1.1.bak`, … if that exists) and replaced by a log in the new format
+  before the first write. Nothing else changes.
+- **It cannot** — some key's value depends on a command that could have run on either side of its
+  expiry. With the default `--aof-legacy-replay strict` the server **refuses to start**, names the
+  keys and changes no file. Choose explicitly, preferably on a copy of the data directory first:
+  - `--aof-legacy-replay assume-alive`: apply those commands to the key as it was (what Redis would
+    have logged if they ran before the expiry); keys past their expiry are then removed. Right for
+    keys written shortly after their TTL was set, wrong for a key re-created after it expired.
+  - `--aof-legacy-replay previous`: replay the whole file against the current clock, as 0.7.0 did
+    (affected keys come back without a TTL; can still fail with `WRONGTYPE`).
+
+  The original file is kept as the `.v1.bak` backup in both cases.
+
+How the conversion protects the old file: it is converted only if it is byte for byte the file
+that was loaded; it is first copied to a new backup (an existing backup is never overwritten),
+which is fsynced and read back and compared with the original; only then is the new file written
+to a temporary file, fsynced and moved over the original with an atomic rename. If any step fails,
+or the process stops before the rename, the original stays in place and the next start converts it
+again with a further backup (`.v1.1.bak`, ...). On Windows a directory cannot be fsynced, so the
+rename itself relies on NTFS journaling.
+
+Limits of what can be recovered: the old format lost the time at which each command ran, so for a
+key that is reported as undetermined, no loader can know its true value. MiniKV aims to restore
+every other key with exactly the value the old server had. This was **checked by fuzzing, not
+proven formally**: 15,000 random old-format files (byte-identical to what 0.7.0 writes) never had a
+key restored with a wrong value without a warning; an unforeseen command pattern could still
+defeat the analysis, which is why the original is always kept. With Docker, add the option after
+the image name, e.g. `docker run ... minikv --appendonly --aof-legacy-replay assume-alive`.
 
 ### Group commit
 
@@ -610,7 +674,8 @@ src/minikv/
 ├── persistence/
 │   ├── manager.py       # PersistenceManager: load, save, rewrite, automatic duties
 │   ├── snapshot.py      # Checksummed binary snapshot format
-│   ├── aof.py           # Append-only file, fsync policies, replay and repair
+│   ├── aof.py           # Append-only file, format header, fsync, replay and repair
+│   ├── legacy.py        # Replay and analysis of AOF files of MiniKV 0.7.0 and earlier
 │   └── fileutil.py      # Atomic writes and directory fsync
 ├── protocol/
 │   ├── parser.py        # Inline command tokenizer
@@ -715,7 +780,9 @@ Rules shared by all types, all matching Redis:
 Expiry timestamps are absolute integer milliseconds since the Unix epoch. Reads check the requested
 key and delete it if it is due (lazy expiration), and the engine plus the server's background cycle
 purge due keys from a min-heap in `O(k log n)` (active expiration). Stale heap entries left behind by
-TTL changes are skipped and periodically compacted.
+TTL changes are skipped and periodically compacted. The storage records which keys expired; the
+engine logs them as `DEL` before the command that found them, and expiry can be paused while data is
+loaded (see [How it works](#how-it-works)).
 
 ## Performance
 
@@ -827,6 +894,10 @@ for release history.
   interpreter, client buffers, background copies and memory the allocator keeps after deletions are
   not counted (see [Memory Limit and Eviction](#memory-limit-and-eviction)).
 - Snapshots are read fully into memory when loading, and `KEYS` scans the whole keyspace.
+- Every expired key adds a `DEL` to the AOF, as in Redis; a workload of many short-lived keys makes
+  the log grow faster (automatic rewrites compact it).
+- Append-only files of MiniKV 0.7.0 and earlier cannot always be restored exactly (see
+  [Upgrading from 0.7.0](#upgrading-from-070)).
 - Python's GIL means background threads share the CPU with the event loop.
 - The group-commit `fsync` runs on the event-loop thread, so all clients pause while it runs, as in
   Redis. With a very slow disk, `everysec` remains the better trade-off.

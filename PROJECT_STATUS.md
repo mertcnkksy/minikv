@@ -5,7 +5,9 @@ it at the end of every milestone. Everything below was verified against the sour
 history, test runs and GitHub Actions logs on the date shown; re-check anything that may have
 changed since.
 
-**Last updated:** 2026-12-01 (v0.8.0 features committed to `main`; not released yet)
+**Last updated:** 2026-12-01 (v0.8.0 features and the AOF expiry fix on `main`; not released.
+The fix commit's SHA and CI result are recorded in the release commit; until then check
+`git log` and `gh run list -R mertcnkksy/minikv`)
 
 ## Snapshot
 
@@ -13,14 +15,14 @@ changed since.
 |------|-------|
 | Current version | **0.7.0** (`src/minikv/__init__.py`) |
 | Branch | `main` (only branch; local and `origin/main` in sync) |
-| Latest commits | `feat: add maxmemory limits and Redis-compatible eviction policies`, after `665ca8e` fix: match Redis unknown command error formatting (both 2026-12-01) |
+| Latest commits | `fix: log expired keys and pause expiry while loading the AOF` (approved 2026-12-01, directly after `143e30c`), `143e30c` feat: add maxmemory limits and Redis-compatible eviction policies, `665ca8e` fix: match Redis unknown command error formatting |
 | Latest tag | `v0.7.0` → `1486fbb`, pushed by the maintainer on 2026-11-30 23:40 UTC |
-| CI on `main` | `c469921`: ✅ run 46540156558. v0.8.0 commits: see `gh run list -R mertcnkksy/minikv` (record the result here) |
+| CI on `main` (`143e30c`) | ✅ run 46546673749 — all 9 jobs green (publish skipped: not a tag) |
 | CI on tag `v0.7.0` | ✅ run 46538725463 — all jobs green, including **Publish** |
 | Docker image | `ghcr.io/mertcnkksy/minikv:0.7.0`, `:0.7`, `:latest` (first published image) |
 | Commands | 54 (`OBJECT` added in v0.8.0) |
-| Tests | **809** collected and passing locally (78 differential tests against Redis 7.0.15) |
-| Release state | v0.8.0 implemented on `main`, CHANGELOG under `[Unreleased]`; release commit and tag pending |
+| Tests | `143e30c`: **809** passing locally (78 differential vs. Redis 7.0.15); CI: 82 differential vs. Redis 8.0.5. With the AOF fix: **946** passing locally (809 + 137 new) |
+| Release state | v0.8.0 on `main`, CHANGELOG under `[Unreleased]`; AOF expiry fix committed separately; release commit and tag not started |
 
 ## Completed milestones
 
@@ -35,14 +37,15 @@ changed since.
 | — | 2026-12-01 | `ec3c4a7` | CI repaired (Docker smoke test TTL, Node 24 actions), MIT license |
 | 0.7.0 | 2026-12-01 | `8546833`, `f763792`, `2c26656`, `1486fbb` | Hash, List, Set types; snapshot v2; differential tests vs. Redis |
 
-Full Git history (14 commits): `a5ab82c` initial commit → `e08df7e` → `fad3c77` (merge of the
-GitHub-created repository) → the commits above → `c469921` (CLAUDE.md, PROJECT_STATUS.md).
+Full Git history (16 commits): `a5ab82c` initial commit → `e08df7e` → `fad3c77` (merge of the
+GitHub-created repository) → the commits above → `c469921` (CLAUDE.md, PROJECT_STATUS.md) →
+`665ca8e`, `143e30c` (v0.8.0, unreleased).
 Tags `v0.1.0`–`v0.7.0` all exist on `origin`.
 
 ## Current features
 
 - **Data types:** strings, hashes (`dict[str, str]`), lists (`deque[str]`), sets (`set[str]`).
-- **Commands (53):**
+- **Commands (54):**
   - Strings/keys: `PING SET GET DEL EXISTS KEYS TYPE INCR DECR INCRBY DECRBY`
   - Hashes: `HSET HGET HMGET HDEL HGETALL HEXISTS HLEN HKEYS HVALS HINCRBY`
   - Lists: `LPUSH RPUSH LPOP RPOP LRANGE LLEN LINDEX`
@@ -50,6 +53,7 @@ Tags `v0.1.0`–`v0.7.0` all exist on `origin`.
   - Expiry: `EXPIRE PEXPIRE EXPIREAT PEXPIREAT TTL PTTL EXPIRETIME PEXPIRETIME PERSIST`
   - Server: `ECHO DBSIZE FLUSHDB HELLO` (+ connection-level `QUIT`)
   - Persistence: `SAVE BGSAVE BGREWRITEAOF LASTSAVE`
+  - Introspection: `OBJECT FREQ|IDLETIME|HELP` (v0.8.0)
 - `SET` options `EX PX EXAT PXAT KEEPTTL NX XX`; `EXPIRE` flags `NX XX GT LT`.
 - Redis type rules: `WRONGTYPE` errors, emptied containers deleted, TTL kept on container
   changes and `INCR`, `SET` overwrites any type.
@@ -71,7 +75,9 @@ Tags `v0.1.0`–`v0.7.0` all exist on `origin`.
 Design agreed with the maintainer on 2026-12-01: `sys.getsizeof`-based estimate with sampling for
 containers; all eight Redis policies; Redis' approximated algorithms (sampling + 16-entry pool,
 logarithmic LFU counter with decay); only `OBJECT FREQ`/`IDLETIME` as new commands (no `CONFIG`,
-`INFO`, `MEMORY`); configuration through `minikv serve` options.
+`INFO`, `MEMORY`); configuration through `minikv serve` options. The maintainer re-examined this
+scope on 2026-12-01; the cost estimate for adding `MEMORY USAGE`, `INFO` and `CONFIG GET/SET`
+later is in the session report (summary under *Unfinished work*).
 
 - `storage/eviction.py`: `EvictionPolicy`, `MemoryConfig`, `parse_memory_size`, LFU functions,
   `EvictionPool`. `storage/values.py`: `estimate_size()` (first 16 elements sampled).
@@ -100,14 +106,63 @@ Measurements (2-core sandbox VM, Python 3.13, indicative):
 | `minikv benchmark -P 16` vs. 0.7.0 | 3–7 % lower without limit, ~10 % lower with a limit; noise of the same order |
 | Eviction smoke (50k `SET` with `EX`, 2 MB limit) | every policy settles at ≤ 2 MB with ~4,000 keys kept |
 
+## AOF expiry fix (committed after `143e30c`, unreleased)
+
+Agreed with the maintainer on 2026-12-01: fix before v0.8.0 as a separate `fix:` commit,
+independent of `143e30c`; no `CONFIG`/`INFO`/`MEMORY` commands, no other features.
+
+- Engine: keys removed by expiry (lazy, active, pre-command purge) are recorded by the storage
+  (`record_expired`, `take_expired()`) and logged as `DEL` ahead of the command's entry, also when
+  the command fails; `Database.remove_expired()` for the server cron. `Database.loading()` pauses
+  expiry (`expiry_paused`) and sets `ctx.loading` (replayed `EXPIRE` with a past time sets the TTL
+  instead of deleting); the outermost `loading()` purges expired keys, `PersistenceManager.start()`
+  logs them after attaching the AOF, before clients are accepted. An already-expired eviction
+  candidate is logged once and not counted as evicted.
+- AOF format version 2: header `MINIKV-AOF 2` (`aof_version()`), newer versions refused, never
+  appending to another version, header written on open of an empty file (no extra fsync).
+- Version 1 files (0.4.0–0.7.0): `persistence/legacy.py` replays with expiry paused and an
+  evidence-based analysis (PEXPIREAT bounds, existence proofs on clean keys, failure proofs,
+  resets, clean/tainted keys). Exact → backup `appendonly.aof.v1.bak` (`.v1.N.bak`) + conversion
+  in `start()`; not exact → `--aof-legacy-replay strict` (default) refuses and changes no file,
+  `assume-alive` / `previous` load with a warning. Legacy files are never truncated in place.
+  Conversion (`_convert_legacy_aof`): only if the file is byte-identical (size + SHA-256) to the
+  one loaded; backup fsynced, read back and compared; then temp file + fsync + `os.replace`; any
+  failure → `PersistenceError` "the original file is unchanged"; backups never overwritten.
+- The analysis is verified by fuzzing, **not proven formally** (stated in README and CHANGELOG).
+- Docs: README (How it works, "Upgrading from 0.7.0", CLI table, limitations), CHANGELOG
+  (Fixed, Changed, Added, Upgrading), AGENTS.md persistence rules, CLAUDE.md decisions/layout.
+- Tests: `tests/test_aof_expiry.py` (39) and `tests/test_aof_legacy.py` (98, incl. migration
+  safety: backup fsync failure, lossy backup, fsync/replace failure of the new file, crash before
+  and after the rename, repeated conversion, file changed after load, every cut-off header
+  length, strict refusal byte- and mtime-identical); 6 existing tests updated only for the
+  header bytes.
+
+Verification of the fix (2-core sandbox VM, Python 3.13):
+
+| Check | Result |
+|-------|--------|
+| Local suite | 946 passed, 0 skipped (incl. 78 differential vs. Redis 7.0.15) |
+| Restart fuzz (ad hoc) | 400 seeds, 9,861 restarts with TTLs, all types, 8 eviction policies, 9,688 BGREWRITEAOF (some with expiry during the rewrite), snapshots, group commit: dataset after every restart = dataset at shutdown. The same fuzz fails on `143e30c` |
+| Accounting fuzz (ad hoc) | 240 seeds × 1,500 commands: invariants and `used_memory` recount hold; replay equivalent |
+| Legacy analysis fuzz (ad hoc) | 15,000 random version 1 files: no key ever reported exact with a wrong value; 63 % of these adversarial files restored exactly. Generated files byte-identical to real 0.7.0 output (12 seeds checked) |
+| Real Redis 7.0.15 (ad hoc, real time) | 8 restart scenarios (lazy/active expiry, KEEPTTL, containers, 2 restarts): identical results |
+| Upgrade end to end (ad hoc) | Data dir written by a real 0.7.0 server: exact file converted with backup; ambiguous file refused (exit 1, files unchanged); `assume-alive` loads; BGREWRITEAOF-before-upgrade converts exactly |
+| Performance | `Database.execute` minima within ±0.05 µs of `143e30c` (noise); `minikv benchmark -P 16` with AOF: medians within noise (±15 % run to run); +0.8–1.5 µs per expired key logged; 200k-command replay unchanged (~2.0–2.6 s), version 1 analysis +15–30 % once |
+
 ## Test and verification results
 
 | Check | Result |
 |-------|--------|
-| Local suite, committed code (Python 3.13.18, 2026-12-01) | **551 passed** in ~10 s, 0 skipped (`redis-server` 7.0.15 and redis-py 8.2.0 installed) |
-| Local suite, v0.8.0 | **809 passed** in ~12 s, 0 skipped |
+| Local suite, `c469921` (Python 3.13.18, 2026-12-01) | **551 passed** in ~10 s, 0 skipped (`redis-server` 7.0.15 and redis-py 8.2.0 installed) |
+| Local suite, `665ca8e` alone | 552 passed |
+| Local suite, `143e30c` | **809 passed** in ~11 s, 0 skipped (re-run 2026-12-01) |
 | Differential tests, local, v0.8.0 | 78 passed against Redis 7.0.15 (63 access-semantics cases, 5 OOM policies, unknown-command and `OBJECT` cases) |
-| New differential tests vs. Redis 8.0 | **not yet verified** — building Redis 8 in the sandbox was not permitted; CI runs them against 8.0.5 |
+| Differential tests vs. Redis 8.0.5 (CI run 46546673749) | **82 passed, 0 skipped**, including all 63 access-semantics and 5 OOM cases (not run locally: building Redis 8 in the sandbox was not permitted) |
+| Ad-hoc fuzz (not in the suite), `143e30c` | 240 seeds × 1,500 random commands, all 8 policies, `ManualClock`: storage invariants and `used_memory` = full recount after every command; the logged write stream replayed at the original times gives the same dataset (28,033 evictions, 58,226 OOM replies) |
+| Scaling check, `143e30c` | `SET` with a limit 3.5 µs at 10k and 3.6 µs at 200k keys; `HSET` 6.8 µs into a 100-field and 7.4 µs into a 100k-field hash; ~15 µs per evicted key at 10k and 200k keys (accounting is O(1) per write, eviction O(samples)) |
+| CI run 46546673749 (`143e30c`) — Linux/macOS | 727 passed, 82 skipped (Redis tools not installed in that job, by design) |
+| CI run 46546673749 — Windows | 731 passed, 82 skipped |
+| CI run 46546673749 — Docker, benchmark | Image builds (196 MB), smoke test passes; benchmark job green |
 | Differential stress run, local (during v0.7.0 work) | 100,000 random commands: replies identical to Redis 7.0 |
 | CI tag run 46538725463 — Linux/macOS | 537 passed, 14 skipped (Redis tools not installed in that job, by design) |
 | CI tag run 46538725463 — Windows | 541 passed, 14 skipped (4 extra `SIGBREAK` parametrisations in `test_shutdown.py`) |
@@ -151,15 +206,24 @@ git ls-remote --tags origin                           # pushed tags
 | Sizes maintained only while a limit is set | Measured overhead; access times always tracked so `OBJECT IDLETIME` works like Redis |
 | Redis' approximated LRU/LFU (sampling + pool) | Same behaviour and tunables as Redis; deterministic in tests via seeded `rng` + `ManualClock` |
 | Evictions logged as `DEL`; no eviction while loading | AOF replay reproduces memory; matches Redis |
+| Expired keys logged as `DEL`; no expiry while loading | Replay independent of the clock, as in Redis; verified with restarts against Redis 7.0.15 |
+| AOF header `MINIKV-AOF 2`; version 1 analysed, strict by default | Old files cannot always be restored exactly; never guess silently, keep a backup, let the operator choose |
 | Access = key lookup, per Redis | `SET`/`EXPIRE`/`PERSIST` touch, `EXISTS`/`TYPE`/`TTL`/`OBJECT` do not; checked per command against Redis |
 
 ## Known bugs, risks and technical debt
 
-- **Possible flaky Windows test:** `tests/test_group_commit.py::test_without_group_commit_every_write_fsyncs`
-  timed out once on Windows / Python 3.12 (CI run 45453043077, v0.6.0: `TimeoutError` in
-  `tests/helpers.py`, 1 failed / 478 passed). It sends 100 writes that each fsync and reads the
-  replies with a 3 s socket timeout. It passed in every later run and was never changed; if it
-  fails again, raise the timeout for that test or reduce the write count.
+- **AOF replay resurrects expired keys — fixed by the AOF expiry fix commit, unreleased** (see
+  *AOF expiry fix*). Pre-existing since 0.4.0, reproduced on `v0.7.0`: commands that keep a key's
+  TTL (`INCR`, `SET ... KEEPTTL`, container writes) were replayed against the current clock, so
+  `SET n 5 PX 1000`, `INCR n`, restart 5 s later gave a persistent `n = "1"`, and a later write of
+  another type could make the AOF unloadable (`WRONGTYPE`). Snapshots and `BGREWRITEAOF` output
+  were not affected.
+- **Possible flaky Windows test:**
+  `tests/test_group_commit.py::test_without_group_commit_every_write_fsyncs` timed out once on
+  Windows / Python 3.12 (CI run 45453043077, v0.6.0: `TimeoutError` in `tests/helpers.py`, 1
+  failed / 478 passed). It sends 100 writes that each fsync and reads the replies with a 3 s
+  socket timeout. It passed in every later run and was never changed; if it fails again, raise the
+  timeout for that test or reduce the write count.
 - **Write-failure divergence:** if a disk write fails after a command ran in memory, the client
   gets no success reply but the in-memory change stays until the next successful rewrite
   (documented in the README).
@@ -185,13 +249,24 @@ git ls-remote --tags origin                           # pushed tags
 
 ## Unfinished work
 
-1. v0.8.0 code is committed and pushed (`fix:` unknown-command error text, `feat:` memory
-   limit). Record the CI result of those commits in the snapshot above.
-2. **Watch CI**, especially the new differential tests against Redis 8.0.5 and the Docker job
-   (the Docker smoke test could not run locally: no Docker daemon in the sandbox).
-3. **Release v0.8.0** (checklist in CLAUDE.md): version bump, CHANGELOG heading/date, README
-   status and roadmap ✅, AGENTS.md current release; the maintainer creates and pushes the tag.
-4. Verify GHCR package visibility (maintainer, on GitHub).
+1. v0.8.0 code is on `main` (`665ca8e`, `143e30c`) and CI run 46546673749 is green (results in
+   the tables above). Both commits were pushed together, so CI ran on `143e30c` only.
+2. **AOF expiry fix:** committed as one `fix:` commit after `143e30c` and pushed with the
+   maintainer's approval. Record its SHA and CI run (full matrix, Redis 8.0.5 job, Docker smoke
+   test — Docker could not run in the sandbox) in the release commit.
+3. CI benchmark of `143e30c` (single run per commit, shared GitHub runner, `run_benchmarks.py
+   --requests 20000 --pipelines 1,16`, no memory limit): `143e30c` was faster than `c469921` in 10
+   of 12 rows (e.g. memory SET P16 72,692 vs 59,012 req/s) and slower for `aof-always` SET; this
+   is runner variance, not an improvement. The sandbox measurements above are the better guide.
+4. **Release v0.8.0** (checklist in CLAUDE.md), only after the fix is on `main` with green CI:
+   version bump, CHANGELOG heading/date, README status and roadmap ✅, AGENTS.md current release;
+   the maintainer creates and pushes the tag.
+5. Verify GHCR package visibility (maintainer, on GitHub).
+6. Possible later additions (not in v0.8.0 by the maintainer's design choice): `MEMORY USAGE`
+   (small: `memory_usage()` exists; only errors/`nil` comparable with Redis), `INFO`
+   (medium: no `INFO` command yet, handlers cannot see engine/server statistics), `CONFIG
+   GET/SET` (largest: no config subsystem, Redis 7/8 error texts, runtime limit changes need
+   immediate eviction and an O(n) measurement). `CONFIG` fits v0.9.0 (`requirepass`).
 
 ## Next milestone after v0.8.0: v0.9.0 — authentication, protected mode, TLS
 

@@ -11,11 +11,19 @@ Lifecycle::
 Background work runs in threads. A background job first takes a consistent
 copy of the dataset while holding the database lock (cheap: references to
 immutable strings), then writes it without blocking command execution.
+
+Append-only files written by MiniKV 0.7.0 or earlier (format version 1) are
+replayed by :mod:`minikv.persistence.legacy`. If they can be restored exactly,
+or the operator chose how to resolve what cannot (``aof_legacy_replay``),
+:meth:`PersistenceManager.start` keeps the original as a backup and converts
+the log to the current format before anything is appended.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import threading
 from collections import deque
 from collections.abc import Sequence
@@ -24,8 +32,16 @@ from pathlib import Path
 
 from minikv.engine import Database
 from minikv.errors import CommandError, PersistenceError
-from minikv.persistence.aof import AppendOnlyFile, FsyncPolicy, load_aof, write_commands
-from minikv.persistence.fileutil import temp_path_for
+from minikv.persistence.aof import (
+    LEGACY_AOF_VERSION,
+    AppendOnlyFile,
+    FsyncPolicy,
+    aof_version,
+    load_aof,
+    write_aof,
+)
+from minikv.persistence.fileutil import atomic_write, fsync_directory, temp_path_for
+from minikv.persistence.legacy import LegacyAofReplayer, LegacyReplay
 from minikv.persistence.snapshot import SnapshotItem, read_snapshot, write_snapshot
 from minikv.storage.values import is_empty
 
@@ -57,6 +73,9 @@ class PersistenceConfig:
         aof_rewrite_percentage: Automatically rewrite the log when it grew by
             this percentage since the last rewrite; ``0`` disables.
         aof_rewrite_min_size: Never auto-rewrite logs smaller than this (bytes).
+        aof_legacy_replay: What to do when an append-only file written by
+            MiniKV 0.7.0 or earlier cannot be restored exactly (see
+            :class:`~minikv.persistence.legacy.LegacyReplay`).
     """
 
     directory: Path = field(default_factory=lambda: Path("."))
@@ -68,10 +87,12 @@ class PersistenceConfig:
     aof_load_truncated: bool = True
     aof_rewrite_percentage: int = 100
     aof_rewrite_min_size: int = 64 * 1024 * 1024
+    aof_legacy_replay: LegacyReplay = LegacyReplay.STRICT
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "directory", Path(self.directory))
         object.__setattr__(self, "aof_fsync", FsyncPolicy(self.aof_fsync))
+        object.__setattr__(self, "aof_legacy_replay", LegacyReplay(self.aof_legacy_replay))
         for seconds, changes in self.save_rules:
             if seconds < 1 or changes < 1:
                 raise ValueError("save rules need positive seconds and changes")
@@ -114,6 +135,7 @@ class PersistenceManager:
         self._dirty_at_last_save = database.storage.dirty
         self._aof_base_size = 0
         self._started = False
+        self._legacy_aof_loaded: tuple[int, str] | None = None  # (size, sha256) when loaded
 
     # -- lifecycle --------------------------------------------------------------
 
@@ -121,29 +143,40 @@ class PersistenceManager:
         """Restore data from disk into the (empty) database.
 
         The append-only file wins when it is enabled and exists, because it
-        is the more complete record. Otherwise the snapshot is loaded.
+        is the more complete record. Otherwise the snapshot is loaded. Keys do
+        not expire while loading; those past their expiry are removed at the
+        end (and logged as ``DEL`` by :meth:`start`).
 
         Returns:
             ``"aof"``, ``"snapshot"`` or ``"none"``, describing the source used.
 
         Raises:
-            PersistenceError: If a file is corrupted.
+            PersistenceError: If a file is corrupted, or an append-only file
+                written by MiniKV 0.7.0 or earlier cannot be restored exactly
+                and ``aof_legacy_replay`` is ``strict``. Files on disk are not
+                changed in that case.
         """
-        with self.database.loading():
-            source = self._load_from_disk()
+        version = aof_version(self.config.aof_path) if self.config.aof_enabled else None
+        legacy = version == LEGACY_AOF_VERSION
+        previous = legacy and self.config.aof_legacy_replay is LegacyReplay.PREVIOUS
+        with self.database.loading(expire=previous):
+            source = self._load_from_disk(legacy)
         with self._state_lock:
             self._dirty_at_last_save = self.database.storage.dirty
         return source
 
-    def _load_from_disk(self) -> str:
+    def _load_from_disk(self, legacy: bool) -> str:
         """Load the AOF or the snapshot (see :meth:`load`) and return the source used."""
         source = "none"
         if self.config.aof_enabled and self.config.aof_path.exists():
-            count = load_aof(
-                self.config.aof_path,
-                self.database.execute,
-                allow_truncated=self.config.aof_load_truncated,
-            )
+            if legacy:
+                count = self._load_legacy_aof()
+            else:
+                count = load_aof(
+                    self.config.aof_path,
+                    self.database.execute,
+                    allow_truncated=self.config.aof_load_truncated,
+                )
             logger.info("loaded %d command(s) from %s", count, self.config.aof_path)
             source = "aof"
         elif self.config.snapshot_path.exists():
@@ -157,32 +190,93 @@ class PersistenceManager:
             source = "snapshot"
         return source
 
+    def _load_legacy_aof(self) -> int:
+        """Replay a version 1 append-only file (see :mod:`minikv.persistence.legacy`)."""
+        path = self.config.aof_path
+        mode = self.config.aof_legacy_replay
+        logger.warning(
+            "%s was written by MiniKV 0.7.0 or earlier (format version 1, no expiry "
+            "records); replaying it with --aof-legacy-replay %s",
+            path,
+            mode,
+        )
+        allow_truncated = self.config.aof_load_truncated
+        if mode is LegacyReplay.PREVIOUS:
+            count = load_aof(path, self.database.execute, allow_truncated=allow_truncated,
+                             repair=False)
+            logger.warning("replayed %s against the current clock, as MiniKV 0.7.0 did", path)
+            self._legacy_aof_loaded = _fingerprint(path)
+            return count
+        replayer = LegacyAofReplayer(self.database, self._now_ms())
+        count = load_aof(path, replayer, allow_truncated=allow_truncated, repair=False)
+        report = replayer.finish()
+        summary = (
+            f"{report.affected} command(s) changed a key after its expiry time could have "
+            f"passed; {report.decided_alive} proven to run before it, "
+            f"{report.decided_expired} after it"
+        )
+        if report.exact:
+            logger.info("%s: restored exactly (%s)", path, summary)
+        elif mode is LegacyReplay.STRICT:
+            raise PersistenceError(
+                f"append-only file {path} was written by MiniKV 0.7.0 or earlier, which did "
+                f"not record key expirations, and cannot be restored exactly: the value of "
+                f"{len(report.undetermined_keys)} key(s) ({report.describe_keys()}) depends on "
+                f"whether a command ran before or after the key's expiry time ({summary}). "
+                f"No file was changed. To load it anyway, restart with "
+                f"--aof-legacy-replay assume-alive (apply those commands to the key as it "
+                f"was; keys past their expiry are then removed) or --aof-legacy-replay "
+                f"previous (replay as MiniKV 0.7.0 did), preferably on a copy of the data "
+                f"directory first; see 'Upgrading from 0.7.0' in the README"
+            )
+        else:
+            logger.warning(
+                "%s: %d key(s) could not be restored exactly (%s); applied the commands to "
+                "the key as it was (--aof-legacy-replay assume-alive): %s",
+                path,
+                len(report.undetermined_keys),
+                report.describe_keys(),
+                summary,
+            )
+        self._legacy_aof_loaded = _fingerprint(path)
+        return count
+
     def start(self, *, group_commit: bool = False) -> None:
         """Begin logging writes and enable the persistence commands.
 
         When the append-only file is enabled but missing, it is first
         created from the current dataset, so data loaded from a snapshot is
-        not lost on the next restart.
+        not lost on the next restart. A file of MiniKV 0.7.0 or earlier that
+        :meth:`load` replayed is converted (see :meth:`_convert_legacy_aof`).
+        Keys that expired while loading are then logged as ``DEL``, before any
+        other write.
 
         Args:
             group_commit: Defer AOF flushing and the ``always`` fsync until
                 :meth:`commit`. Only for callers that commit before
                 acknowledging writes, such as the server.
+
+        Raises:
+            PersistenceError: If the append-only file has an old format but was
+                not loaded by :meth:`load`, a newer format than this MiniKV
+                writes, or converting an old file failed (it is then unchanged).
         """
         if self._started:
             raise RuntimeError("persistence is already started")
         self.config.directory.mkdir(parents=True, exist_ok=True)
         if self.config.aof_enabled:
-            self._aof = AppendOnlyFile(
-                self.config.aof_path, self.config.aof_fsync, deferred=group_commit
-            )
-            if not self.config.aof_path.exists():
+            path = self.config.aof_path
+            self._aof = AppendOnlyFile(path, self.config.aof_fsync, deferred=group_commit)
+            if aof_version(path) == LEGACY_AOF_VERSION:
+                self._convert_legacy_aof()
+            elif not path.exists():
                 self._write_base_aof()
             self._aof.open()
             self._aof_base_size = self._aof.size
             self.database.add_write_listener(self._aof.append)
         self.database.persistence = self
         self._started = True
+        self.database.remove_expired()  # logs keys that expired while loading
 
     def close(self, *, final_save: bool = True) -> None:
         """Wait for background jobs, take a final snapshot if configured, close the log.
@@ -365,21 +459,80 @@ class PersistenceManager:
 
     def _write_rewrite_file(self, path: Path, items: Sequence[SnapshotItem]) -> None:
         """Write the compacted log (a separate method so tests can slow it down)."""
-        import os
-
         with open(path, "wb") as handle:
-            write_commands(handle, _items_to_commands(items))
+            write_aof(handle, _items_to_commands(items))
             handle.flush()
             os.fsync(handle.fileno())
 
     def _write_base_aof(self) -> None:
         """Create the append-only file from the current dataset."""
+        with self.database.lock:
+            items = self.database.storage.items()
+            # Keys that expired so far are simply absent from the new file.
+            self.database.storage.take_expired()
         temp = temp_path_for(self.config.aof_path)
         try:
-            self._write_rewrite_file(temp, self.database.storage.items())
+            self._write_rewrite_file(temp, items)
             temp.replace(self.config.aof_path)
+            fsync_directory(self.config.aof_path.parent)
         finally:
             temp.unlink(missing_ok=True)
+
+    def _convert_legacy_aof(self) -> None:
+        """Replace the version 1 file that :meth:`load` replayed by a version 2 file.
+
+        Steps, each of which must succeed before the next one starts:
+
+        1. The file must be byte for byte the one :meth:`load` replayed.
+        2. It is copied to a new ``<name>.v1.bak`` (``<name>.v1.N.bak`` if that
+           exists; a backup is never overwritten), fsynced, and read back and
+           compared with the original.
+        3. The current dataset is written to a temporary file, fsynced, and moved
+           over the original with :func:`os.replace`.
+
+        A failure or a crash before step 3 completes leaves the original file in
+        place, so the next start loads and converts it again (with a new backup).
+
+        Raises:
+            PersistenceError: If a step fails; the original file is unchanged.
+        """
+        path = self.config.aof_path
+        if self._legacy_aof_loaded is None:
+            raise PersistenceError(
+                f"append-only file {path} was written by MiniKV 0.7.0 or earlier; "
+                f"load() it before start() so it can be converted"
+            )
+        try:
+            if _fingerprint(path) != self._legacy_aof_loaded:
+                raise PersistenceError(
+                    f"append-only file {path} changed after it was loaded; not converting it"
+                )
+            backup = self._backup_legacy_aof()
+            self._write_base_aof()
+        except (OSError, PersistenceError) as exc:
+            raise PersistenceError(
+                f"cannot convert append-only file {path} to the current format ({exc}); "
+                f"the original file is unchanged"
+            ) from exc
+        logger.warning(
+            "converted %s to the current format; the original is kept as %s", path, backup
+        )
+
+    def _backup_legacy_aof(self) -> Path:
+        """Copy the version 1 file to a new backup and verify the copy (see above)."""
+        path = self.config.aof_path
+        backup = path.with_name(f"{path.name}.v1.bak")
+        number = 1
+        while backup.exists():
+            backup = path.with_name(f"{path.name}.v1.{number}.bak")
+            number += 1
+        with atomic_write(backup) as target, open(path, "rb") as source:
+            while chunk := source.read(1024 * 1024):
+                target.write(chunk)
+        if _fingerprint(backup) != self._legacy_aof_loaded:
+            backup.unlink(missing_ok=True)  # our own new file, and a wrong one
+            raise PersistenceError(f"the backup copy does not match {path}")
+        return backup
 
     # -- periodic work ----------------------------------------------------------
 
@@ -424,6 +577,17 @@ class PersistenceManager:
 
     def _now_ms(self) -> int:
         return self.database.clock.time_ms()
+
+
+def _fingerprint(path: Path) -> tuple[int, str]:
+    """Return the size and SHA-256 of a file, to detect changes and verify copies."""
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+    return size, digest.hexdigest()
 
 
 REWRITE_BATCH = 64

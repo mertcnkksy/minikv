@@ -68,7 +68,7 @@ def _make_expire_handler(name: str, unit_ms: int, absolute: bool) -> CommandHand
         if "LT" in flags and current is not None and expire_at >= current:
             return 0
 
-        if expire_at <= now:
+        if expire_at <= now and not ctx.loading:
             ctx.storage.delete(key)
             ctx.propagate_as(["DEL", key])
         else:
