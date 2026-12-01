@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 
+from minikv.commands.base import Session
 from minikv.engine import Database
 from minikv.errors import MiniKVError, ProtocolError
 from minikv.protocol import RequestParser, encode_error, encode_response
@@ -27,8 +27,8 @@ class ClientConnection:
     the connection is closed without replying, so the client never receives
     an acknowledgement for data that may not be on disk.
 
-    The class is the natural home for per-client state in later phases
-    (selected database, transactions, subscriptions).
+    Per-client state lives in a :class:`~minikv.commands.base.Session`: whether
+    the client has authenticated, and the name set with ``HELLO ... SETNAME``.
 
     Args:
         database: The shared database.
@@ -37,6 +37,8 @@ class ClientConnection:
         client_id: A unique, increasing identifier used in logs.
         read_size: Maximum bytes read from the socket at once.
         committer: Group committer to wait on before sending replies.
+        session: The connection's state; a new, unauthenticated-if-needed
+            session without a password when omitted.
     """
 
     def __init__(
@@ -48,6 +50,7 @@ class ClientConnection:
         *,
         read_size: int = 64 * 1024,
         committer: GroupCommitter | None = None,
+        session: Session | None = None,
     ) -> None:
         self.client_id = client_id
         self.peer: str = _format_peer(writer.get_extra_info("peername"))
@@ -57,6 +60,7 @@ class ClientConnection:
         self._read_size = read_size
         self._parser = RequestParser()
         self._committer = committer
+        self.session = session if session is not None else Session()
 
     async def run(self) -> None:
         """Process requests until the connection ends. Never raises I/O errors."""
@@ -96,12 +100,19 @@ class ClientConnection:
             return False
         return True
 
-    async def close(self) -> None:
-        """Close the underlying socket (idempotent)."""
+    async def close(self, timeout: float = 2.0) -> None:
+        """Close the underlying socket (idempotent).
+
+        A TLS connection waits for the client's ``close_notify``; a client that
+        never sends it must not stall a shutdown, so after ``timeout`` seconds
+        the connection is aborted instead.
+        """
         if not self._writer.is_closing():
             self._writer.close()
-        with contextlib.suppress(ConnectionError, OSError):
-            await self._writer.wait_closed()
+        try:
+            await asyncio.wait_for(self._writer.wait_closed(), timeout)
+        except (ConnectionError, OSError):  # TimeoutError is an OSError
+            self._writer.transport.abort()
 
     def _process(self, data: bytes) -> tuple[bytes, bool]:
         """Execute every complete command in the buffer.
@@ -128,7 +139,7 @@ class ClientConnection:
         if command[0].upper() == "QUIT":
             return encode_response(OK), True
         try:
-            return encode_response(self._db.execute(*command)), False
+            return encode_response(self._db.execute(*command, session=self.session)), False
         except MiniKVError as exc:
             return encode_error(exc), False
         except Exception:

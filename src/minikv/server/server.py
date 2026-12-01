@@ -4,24 +4,33 @@ Built on :mod:`asyncio`: one event loop serves every client, and commands
 run one at a time on that loop, exactly like Redis' single-threaded model.
 That makes each command atomic without locks in the command layer, while
 I/O for thousands of idle connections costs almost nothing.
+
+Security, as in Redis: an optional password (``requirepass``) that every
+connection must present with ``AUTH`` or ``HELLO ... AUTH``; *protected mode*
+(on by default), which accepts clients only from the loopback interface while
+no password is set; and optional TLS on the listener (:mod:`minikv.tls`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import itertools
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from minikv import __version__
+from minikv.auth import Secret
+from minikv.commands.base import Session
 from minikv.constants import DEFAULT_HOST, DEFAULT_PORT
 from minikv.engine import Database
 from minikv.errors import PersistenceError
 from minikv.server.connection import ClientConnection
 from minikv.server.group_commit import GroupCommitter
 from minikv.server.shutdown import ShutdownSignals
+from minikv.tls import TLSConfig, TLSConfigError, create_server_context
 
 if TYPE_CHECKING:
     from minikv.persistence import PersistenceManager
@@ -29,6 +38,42 @@ if TYPE_CHECKING:
 logger = logging.getLogger("minikv.server")
 
 _MAX_CLIENTS_REPLY = b"-ERR max number of clients reached\r\n"
+
+PROTECTED_MODE_REPLY = (
+    b"-DENIED MiniKV is running in protected mode because protected mode is enabled and no "
+    b"password is set. In this mode connections are only accepted from the loopback "
+    b"interface. To accept other clients, set a password (MINIKV_PASSWORD_FILE, "
+    b"--requirepass-file or --requirepass) or, only on a network you trust, restart the "
+    b"server with --protected-mode no.\r\n"
+)
+"""Sent to a client refused by protected mode before the connection is closed.
+
+Redis sends a ``-DENIED`` reply too, but its text suggests ``CONFIG SET``, which
+MiniKV does not have.
+"""
+
+
+def is_loopback_address(host: object) -> bool:
+    """Return whether a socket peer address is on the loopback interface.
+
+    Accepts IPv4 (``127.0.0.0/8``), IPv6 (``::1``), IPv4-mapped IPv6
+    (``::ffff:127.0.0.1``) and scoped IPv6 (``fe80::1%eth0`` is not loopback).
+    Anything that is not an IP address counts as not loopback, so protected
+    mode refuses what it cannot classify.
+    """
+    if not isinstance(host, str):
+        return False
+    try:
+        address = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
+def _peer_host(peername: object) -> object:
+    return peername[0] if isinstance(peername, tuple) and peername else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +90,11 @@ class ServerConfig:
         group_commit: Share one AOF flush/fsync among all writes executed in
             an event-loop pass, sending replies only after it completes.
             Disable only to measure its effect.
+        password: Password every connection must present (``requirepass``),
+            or ``None`` for no authentication.
+        protected_mode: While no password is set, accept clients only from the
+            loopback interface, judged by each connection's real peer address.
+        tls: TLS settings for the listener, or ``None`` for plaintext.
     """
 
     host: str = DEFAULT_HOST
@@ -53,6 +103,9 @@ class ServerConfig:
     expiry_interval: float = 0.1
     read_size: int = 64 * 1024
     group_commit: bool = True
+    password: Secret | None = field(default=None, repr=False)
+    protected_mode: bool = True
+    tls: TLSConfig | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.port <= 65_535:
@@ -63,6 +116,8 @@ class ServerConfig:
             raise ValueError("expiry_interval must not be negative")
         if self.read_size < 1:
             raise ValueError("read_size must be positive")
+        if self.password is not None and not isinstance(self.password, Secret):
+            raise TypeError("password must be a minikv.auth.Secret")
 
 
 class MiniKVServer:
@@ -108,11 +163,15 @@ class MiniKVServer:
 
         Raises:
             RuntimeError: If the server is already running.
+            TLSConfigError: If TLS is configured but the certificate or key
+                cannot be used (checked before any data is loaded).
             PersistenceError: If persisted data cannot be loaded.
             OSError: If the address cannot be bound (e.g. port in use).
         """
         if self._server is not None:
             raise RuntimeError("server is already running")
+        tls = self.config.tls
+        ssl_context = create_server_context(tls) if tls is not None else None
         if self.persistence is not None:
             # Like Redis, finish loading before accepting any client.
             self.persistence.load()
@@ -121,9 +180,18 @@ class MiniKVServer:
                 manager = self.persistence
                 self._committer = GroupCommitter(lambda: manager.needs_commit, manager.commit)
         try:
-            self._server = await asyncio.start_server(
-                self._handle_client, self.config.host, self.config.port
-            )
+            if ssl_context is not None and tls is not None:
+                self._server = await asyncio.start_server(
+                    self._handle_client,
+                    self.config.host,
+                    self.config.port,
+                    ssl=ssl_context,
+                    ssl_handshake_timeout=tls.handshake_timeout,
+                )
+            else:
+                self._server = await asyncio.start_server(
+                    self._handle_client, self.config.host, self.config.port
+                )
         except BaseException:
             if self.persistence is not None:
                 self.persistence.close(final_save=False)
@@ -131,7 +199,27 @@ class MiniKVServer:
         if self.config.expiry_interval > 0:
             self._expiry_task = asyncio.create_task(self._cron())
         host, port = self.address
+        self._log_security_settings(host)
         logger.info("MiniKV %s ready to accept connections on %s:%d", __version__, host, port)
+
+    def _log_security_settings(self, host: str) -> None:
+        config = self.config
+        if config.tls is not None:
+            logger.info("TLS enabled (minimum TLS 1.2), certificate %s", config.tls.cert_file)
+        if config.password is not None:
+            logger.info("password authentication required for every client")
+        elif not config.protected_mode:
+            logger.warning(
+                "protected mode is disabled and no password is set: any client that can reach "
+                "this server can read and change all data. Set a password, or disable protected "
+                "mode only on a network you trust"
+            )
+        elif not is_loopback_address(host):
+            logger.warning(
+                "listening on %s without a password: protected mode accepts clients only from "
+                "the loopback interface; set a password to allow other clients",
+                host,
+            )
 
     async def serve_forever(self) -> None:
         """Block until the server is stopped. Starts it first if necessary."""
@@ -153,8 +241,7 @@ class MiniKVServer:
                 await self._expiry_task
             self._expiry_task = None
         connections = list(self._connections.items())
-        for connection, _ in connections:
-            await connection.close()
+        await asyncio.gather(*(connection.close() for connection, _ in connections))
         if connections:
             await asyncio.wait([task for _, task in connections], timeout=5)
         await server.wait_closed()
@@ -203,6 +290,16 @@ class MiniKVServer:
     async def _handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        config = self.config
+        if config.protected_mode and config.password is None:
+            peer = _peer_host(writer.get_extra_info("peername"))
+            if not is_loopback_address(peer):
+                logger.info("refusing client from %s: protected mode", peer)
+                writer.write(PROTECTED_MODE_REPLY)
+                with contextlib.suppress(ConnectionError, OSError):
+                    await writer.drain()
+                writer.close()
+                return
         if len(self._connections) >= self.config.max_clients:
             logger.warning("rejecting client: max number of clients reached")
             writer.write(_MAX_CLIENTS_REPLY)
@@ -218,6 +315,7 @@ class MiniKVServer:
             next(self._ids),
             read_size=self.config.read_size,
             committer=self._committer,
+            session=Session(config.password),
         )
         task = asyncio.current_task()
         assert task is not None
@@ -276,7 +374,7 @@ def run_server(
             server = MiniKVServer(database, config, persistence)
             try:
                 await server.start()
-            except (OSError, PersistenceError) as exc:
+            except (OSError, PersistenceError, TLSConfigError) as exc:
                 logger.error("could not start server: %s", exc)
                 return 1
 
