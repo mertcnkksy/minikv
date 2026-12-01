@@ -3,7 +3,7 @@
 services:
   minikv:
     build: .
-    image: minikv:0.7.0
+    image: minikv:0.8.0
     container_name: minikv
     ports:
       - "6380:6380"

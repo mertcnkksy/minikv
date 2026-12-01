@@ -11,9 +11,14 @@ This file holds the rules that rarely change; the current state lives elsewhere.
 2. Read [`AGENTS.md`](AGENTS.md): the detailed, authoritative engineering rules (layers,
    persistence, data types, cross-platform, expiry, testing). This file summarises them;
    if the two ever disagree, AGENTS.md wins for code rules and this file wins for workflow.
-3. Check the real state before acting: `git status`, `git log --oneline -5`,
-   `git ls-remote --tags origin`, and `python -m pytest -q`. If they contradict
-   PROJECT_STATUS.md, trust the repository and fix PROJECT_STATUS.md.
+3. Check the real state before acting: `git fetch`, then `git rev-parse HEAD` and
+   `git rev-parse origin/main`, `git status`, `git log --oneline -5`,
+   `git ls-remote --tags origin`, and `python -m pytest -q`. **If there is a commit, branch,
+   tag or working-tree change you did not expect (one not made in this conversation or not
+   recorded in PROJECT_STATUS.md), stop all write operations** — no commit, push, merge, tag
+   or file edits that build on it — inspect it read-only and report it to the maintainer.
+   Other contradictions with PROJECT_STATUS.md: trust the repository and fix
+   PROJECT_STATUS.md.
 4. At the end of a work session or milestone, update PROJECT_STATUS.md (and CHANGELOG.md for
    user-visible changes) so the next session can continue after `/clear`.
 
@@ -27,6 +32,9 @@ This file holds the rules that rarely change; the current state lives elsewhere.
   numbers matter as much as features.
 - **Never commit or push without the maintainer's explicit approval** in the current
   conversation. Approval for one push does not cover later ones.
+- **Commit, push, merge, release and tag are separate permissions**; approving one never
+  implies another, and the approval of an earlier task is not permission for new actions.
+  Details in AGENTS.md, "Git Safety and Permissions".
 - Propose new features or behaviour changes before implementing them; the agreed roadmap is
   in PROJECT_STATUS.md and the README.
 
@@ -138,8 +146,10 @@ embedded shell uses the same `Database.execute` path.
 
 ## Git, commit, branch and release rules
 
-- **Branch:** all work so far was committed directly to `main` (single maintainer, no PRs).
-  Keep doing so unless the maintainer asks for a branch/PR.
+- **Branch:** work up to `73b5815` was committed directly to `main`. **Future development
+  tasks run on a separate branch and reach `main` through a Pull Request** reviewed by the
+  maintainer; opening the PR and merging it need their own approvals. Commit directly to
+  `main` only when the maintainer explicitly asks for it for that change.
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`,
   `perf:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`), one logical change each, with a
   body explaining *why*. Commits written by Claude end with the attribution trailers given
@@ -179,6 +189,7 @@ embedded shell uses the same `Database.execute` path.
 ## Environment notes for Claude sessions
 
 - The cloud sandbox can push commits to `main` (Claude GitHub App installed) but not tags.
+  Being able to push is not permission to push.
 - Docker Hub is not reachable from the sandbox; earlier sessions built test images from a
   locally bootstrapped `python:3.12` base and a copy of the Dockerfile without the
   `# syntax=` line. CI builds the real image.

@@ -8,6 +8,10 @@ structural changes (new layers, interfaces and data flows).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+_Memory Management and AOF Reliability._
+
 ### Added
 
 - Memory limit and eviction: `minikv serve --maxmemory SIZE` (Redis units such as `100mb`,
@@ -56,6 +60,11 @@ structural changes (new layers, interfaces and data flows).
 - README: "Memory Limit and Eviction" section, corrected notes on background-job memory.
 - CHANGELOG: release dates, an Architecture section per release, version comparison links,
   and the post-0.6.0 fixes folded into the 0.7.0 entry they were released with.
+- AGENTS.md ("Git Safety and Permissions") and CLAUDE.md: check `HEAD`, `origin/main` and the
+  working tree before any write and stop on unexpected changes; commit, push, merge, release
+  and tag need separate approvals that do not carry over; future work goes through branches
+  and pull requests. PROJECT_STATUS.md records why (an incident log).
+- README: one data directory per MiniKV process; temporary files that a hard kill can leave.
 
 ### Fixed
 
@@ -82,6 +91,14 @@ structural changes (new layers, interfaces and data flows).
   against the original (SHA-256) before the new file replaces it atomically; any failure leaves
   the original unchanged, and backups are never overwritten.
 - The analysis was verified by fuzzing (15,000 random version 1 files), not proven formally.
+
+### Known limitations
+
+- Running two MiniKV processes on the same data directory at the same time is not supported
+  (there is no lock file).
+- A hard kill (`SIGKILL`, power loss) while a file is written can leave a `.<file>.<random>.tmp`
+  file in the data directory; it is never loaded and is not removed automatically.
+- Every expired key adds a `DEL` to the AOF, as in Redis.
 
 ### Architecture
 
@@ -370,7 +387,8 @@ _Phase 1: Core Database Engine._
   `CommandSpec` in a case-insensitive registry) → `StorageBackend` interface with an
   in-memory implementation. Handlers return wire-format-agnostic responses.
 
-[Unreleased]: https://github.com/mertcnkksy/minikv/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/mertcnkksy/minikv/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/mertcnkksy/minikv/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/mertcnkksy/minikv/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mertcnkksy/minikv/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/mertcnkksy/minikv/compare/v0.4.0...v0.5.0

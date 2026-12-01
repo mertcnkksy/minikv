@@ -10,7 +10,9 @@ It speaks the Redis protocol (RESP2), so `redis-cli`, `redis-benchmark`, and Red
 can talk to it directly, and it persists data to disk with snapshots and an append-only file. It is built as a learning-oriented yet production-minded project: a small
 core with clean module boundaries, full type hints, and a thorough test suite.
 
-> **Status:** `v0.7.0` — hash, list and set data types. A learning project; not intended for production use.
+> **Status:** `v0.8.0` — memory limit with LRU/LFU eviction, and an append-only file that
+> replays the same dataset after any restart (format v2). A learning project; not intended for
+> production use.
 
 ## Features
 
@@ -437,7 +439,10 @@ every other key with exactly the value the old server had. This was **checked by
 proven formally**: 15,000 random old-format files (byte-identical to what 0.7.0 writes) never had a
 key restored with a wrong value without a warning; an unforeseen command pattern could still
 defeat the analysis, which is why the original is always kept. With Docker, add the option after
-the image name, e.g. `docker run ... minikv --appendonly --aof-legacy-replay assume-alive`.
+the image name, e.g. `docker run ... minikv --appendonly --aof-legacy-replay assume-alive`. With
+Docker Compose, add it to `command:` in `docker-compose.yml`; because the service uses
+`restart: unless-stopped`, a refused start shows up as a restarting container, so check
+`docker compose logs minikv` after upgrading.
 
 ### Group commit
 
@@ -878,7 +883,7 @@ for release history.
 | 5     | 0.5.0   | ✅ Docker image, CI pipeline, benchmarks                        |
 | 6     | 0.6.0   | ✅ Group commit for the append-only file                        |
 | 7     | 0.7.0   | ✅ Hash, List and Set data types, differential tests vs. Redis  |
-| 8     | 0.8.0   | Memory limit (`maxmemory`) with LRU/LFU eviction               |
+| 8     | 0.8.0   | ✅ Memory limit (`maxmemory`) with LRU/LFU eviction; AOF v2     |
 | 9     | 0.9.0   | Authentication, protected mode and TLS                         |
 | 10    | 1.0.0   | Stable API, performance report against Redis, full documentation |
 
@@ -894,6 +899,12 @@ for release history.
   interpreter, client buffers, background copies and memory the allocator keeps after deletions are
   not counted (see [Memory Limit and Eviction](#memory-limit-and-eviction)).
 - Snapshots are read fully into memory when loading, and `KEYS` scans the whole keyspace.
+- **One data directory per MiniKV process.** Running two processes on the same `--dir` at the
+  same time is not supported: there is no lock file, and they would overwrite each other's
+  snapshots and append-only file.
+- If the process is killed hard (`SIGKILL`, power loss) while writing a file, a temporary file
+  named `.<file>.<random>.tmp` can stay in the data directory. It is never loaded; delete it
+  while MiniKV is stopped.
 - Every expired key adds a `DEL` to the AOF, as in Redis; a workload of many short-lived keys makes
   the log grow faster (automatic rewrites compact it).
 - Append-only files of MiniKV 0.7.0 and earlier cannot always be restored exactly (see
