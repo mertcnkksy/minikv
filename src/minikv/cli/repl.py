@@ -76,6 +76,9 @@ class Repl:
         prompt: Prompt text.
         show_banner: Whether to print a welcome banner on start.
         banner: Custom banner text.
+        forget_line: Called after a line holding credentials (``AUTH``,
+            ``HELLO ... AUTH``) was read, to drop it from the line-editing
+            history so the password cannot be recalled.
     """
 
     def __init__(
@@ -88,6 +91,7 @@ class Repl:
         prompt: str = "minikv> ",
         show_banner: bool = True,
         banner: str | None = None,
+        forget_line: Callable[[], None] | None = None,
     ) -> None:
         self._executor = executor
         own_registry = getattr(executor, "commands", None)
@@ -102,6 +106,7 @@ class Repl:
         self._prompt = prompt
         self._show_banner = show_banner
         self._banner = banner or f"MiniKV {__version__} - type HELP for commands, QUIT to exit."
+        self._forget_line = forget_line
 
     def _write(self, text: str) -> None:
         self._output.write(text + "\n")
@@ -124,6 +129,8 @@ class Repl:
             except KeyboardInterrupt:
                 self._write("")
                 continue
+            if self._forget_line is not None and holds_credentials(line):
+                self._forget_line()
             if not self.handle_line(line):
                 break
         return 0
@@ -165,3 +172,19 @@ class Repl:
         else:
             self._write(format_response(response))
         return True
+
+
+def holds_credentials(line: str) -> bool:
+    """Return whether an input line may contain a password (``AUTH``, ``HELLO ... AUTH``).
+
+    Lines that do not parse are judged by their first word, so a mistyped
+    ``AUTH "secret`` is caught too.
+    """
+    try:
+        tokens = parse_command(line)
+    except MiniKVError:
+        tokens = line.split()
+    if not tokens:
+        return False
+    name = tokens[0].upper()
+    return name == "AUTH" or (name == "HELLO" and any(t.upper() == "AUTH" for t in tokens[1:]))

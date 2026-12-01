@@ -11,20 +11,29 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from minikv import __version__
 from minikv.benchmark import SUPPORTED_TESTS, BenchmarkConfig, format_results, run_benchmark
 from minikv.cli.formatting import format_error, format_response
 from minikv.cli.repl import Repl
+from minikv.auth import PasswordSourceError, Secret, resolve_password
 from minikv.client import MiniKVClient
 from minikv.constants import DEFAULT_HOST, DEFAULT_PORT
 from minikv.engine import Database
 from minikv.errors import MiniKVError
 from minikv.storage import EvictionPolicy, MemoryConfig, parse_memory_size
 from minikv.storage.eviction import MAX_SAMPLES, MIN_SAMPLES
+from minikv.tls import TLSConfig, TLSConfigError
+
+TLS_ENV = "MINIKV_TLS"
+TLS_CERT_FILE_ENV = "MINIKV_TLS_CERT_FILE"
+TLS_KEY_FILE_ENV = "MINIKV_TLS_KEY_FILE"
+TLS_CA_FILE_ENV = "MINIKV_TLS_CA_FILE"
+TLS_SERVER_NAME_ENV = "MINIKV_TLS_SERVER_NAME"
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +44,11 @@ examples:
   minikv serve --dir data --appendonly  log every write to data/appendonly.aof
   minikv serve --save ""              pure in-memory server, nothing written to disk
   minikv serve --maxmemory 100mb --maxmemory-policy allkeys-lru   cache with LRU eviction
+  minikv serve --host 0.0.0.0 --requirepass-file pw.txt   accept remote clients with a password
+  minikv serve --tls --tls-cert-file cert.pem --tls-key-file key.pem   TLS listener
   minikv connect                      shell connected to the server
   minikv connect SET greeting hello   run one command and exit
+  minikv connect --askpass            prompt for the password (or set MINIKV_PASSWORD_FILE)
   minikv benchmark -n 100000 -P 16    measure throughput and latency
   redis-cli -p {DEFAULT_PORT} PING                 any Redis client works too
 """
@@ -132,7 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-banner", action="store_true", help="do not print the welcome banner")
     modes = parser.add_subparsers(dest="mode", metavar="{serve,connect,benchmark}")
 
-    serve = modes.add_parser("serve", help="run the MiniKV TCP server")
+    serve = modes.add_parser("serve", allow_abbrev=False, help="run the MiniKV TCP server")
     serve.add_argument("--host", default=DEFAULT_HOST,
                        help=f"interface to bind (default: {DEFAULT_HOST}; 0.0.0.0 for all)")
     serve.add_argument("-p", "--port", type=_port, default=DEFAULT_PORT,
@@ -142,6 +154,27 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--log-level", default="INFO",
                        choices=["DEBUG", "INFO", "WARNING", "ERROR"], type=str.upper,
                        help="logging verbosity (default: INFO)")
+    security = serve.add_argument_group(
+        "security",
+        "The password can also come from the environment: MINIKV_PASSWORD or "
+        "MINIKV_PASSWORD_FILE (one source only). TLS settings can come from MINIKV_TLS=yes, "
+        "MINIKV_TLS_CERT_FILE and MINIKV_TLS_KEY_FILE; options win over the environment.",
+    )
+    security.add_argument("--requirepass-file", type=Path, metavar="FILE",
+                          help="require clients to authenticate with the password in FILE "
+                               "(its only line)")
+    security.add_argument("--requirepass", metavar="PASSWORD",
+                          help="require this password; visible to other local users in the "
+                               "process list, prefer --requirepass-file")
+    security.add_argument("--protected-mode", choices=["yes", "no"], default="yes",
+                          help="without a password, accept clients only from the loopback "
+                               "interface (default: yes)")
+    security.add_argument("--tls", action="store_true", default=None,
+                          help="accept only TLS connections (TLS 1.2 or later)")
+    security.add_argument("--tls-cert-file", type=Path, metavar="FILE",
+                          help="PEM certificate chain for --tls")
+    security.add_argument("--tls-key-file", type=Path, metavar="FILE",
+                          help="PEM private key for --tls (not encrypted)")
     persistence = serve.add_argument_group("persistence")
     persistence.add_argument("--dir", default=".", type=Path,
                              help="directory for data files (default: current directory)")
@@ -179,16 +212,21 @@ def build_parser() -> argparse.ArgumentParser:
     memory.add_argument("--lfu-decay-time", type=_non_negative_int, default=1, metavar="MINUTES",
                         help="minutes per LFU counter decrement; 0 = no decay (default: 1)")
 
-    connect = modes.add_parser("connect", help="connect to a running MiniKV server")
+    connect = modes.add_parser(
+        "connect", allow_abbrev=False, help="connect to a running MiniKV server"
+    )
     connect.add_argument("--host", default=DEFAULT_HOST, help=f"server host (default: {DEFAULT_HOST})")
     connect.add_argument("-p", "--port", type=_port, default=DEFAULT_PORT,
                          help=f"server port (default: {DEFAULT_PORT})")
     connect.add_argument("--no-banner", action="store_true", default=argparse.SUPPRESS,
                          help="do not print the welcome banner")
+    _add_client_security_options(connect)
     connect.add_argument("command", nargs=argparse.REMAINDER,
                          help="run this command once and exit instead of starting a shell")
 
-    bench = modes.add_parser("benchmark", help="measure the throughput and latency of a server")
+    bench = modes.add_parser(
+        "benchmark", allow_abbrev=False, help="measure the throughput and latency of a server"
+    )
     bench.add_argument("--host", default=DEFAULT_HOST, help=f"server host (default: {DEFAULT_HOST})")
     bench.add_argument("-p", "--port", type=_port, default=DEFAULT_PORT,
                        help=f"server port (default: {DEFAULT_PORT})")
@@ -205,15 +243,93 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("-t", "--tests", type=_bench_tests, default=SUPPORTED_TESTS,
                        help="comma-separated tests (default: ping,set,get)")
     bench.add_argument("--json", action="store_true", help="print results as JSON")
+    _add_client_security_options(bench)
     return parser
 
 
-def _enable_line_editing() -> None:
-    """Enable history and arrow-key editing where :mod:`readline` is available."""
+def _add_client_security_options(parser: argparse.ArgumentParser) -> None:
+    """Add the password and TLS options shared by ``connect`` and ``benchmark``."""
+    group = parser.add_argument_group(
+        "security",
+        "The password can also come from MINIKV_PASSWORD or MINIKV_PASSWORD_FILE (one source "
+        "only); there is no option to pass it on the command line. TLS settings can come from "
+        "MINIKV_TLS=yes, MINIKV_TLS_CA_FILE and MINIKV_TLS_SERVER_NAME.",
+    )
+    group.add_argument("--askpass", action="store_true",
+                       help="prompt for the password without echoing it")
+    group.add_argument("--password-file", type=Path, metavar="FILE",
+                       help="authenticate with the password in FILE (its only line)")
+    group.add_argument("--tls", action="store_true", default=None,
+                       help="connect with TLS; the certificate and host name are verified")
+    group.add_argument("--tls-ca-file", type=Path, metavar="FILE",
+                       help="PEM file of CA certificates to trust (default: the system's)")
+    group.add_argument("--tls-server-name", metavar="NAME",
+                       help="name the certificate must be valid for (default: --host)")
+
+
+_TRUE = {"1", "yes", "true", "on"}
+_FALSE = {"", "0", "no", "false", "off"}
+
+
+def _env_flag(environ: Mapping[str, str], name: str) -> bool:
+    value = environ.get(name, "").strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ValueError(f"{name} must be yes or no, got {environ[name]!r}")
+
+
+def _server_tls(args: argparse.Namespace, environ: Mapping[str, str]) -> TLSConfig | None:
+    """Return the server's TLS settings from the options and the environment."""
+    enabled = bool(args.tls) or _env_flag(environ, TLS_ENV)
+    cert = args.tls_cert_file or (Path(environ[TLS_CERT_FILE_ENV])
+                                  if environ.get(TLS_CERT_FILE_ENV) else None)
+    key = args.tls_key_file or (Path(environ[TLS_KEY_FILE_ENV])
+                                if environ.get(TLS_KEY_FILE_ENV) else None)
+    if not enabled:
+        if args.tls_cert_file or args.tls_key_file:
+            raise ValueError("--tls-cert-file and --tls-key-file need --tls")
+        return None
+    if cert is None or key is None:
+        raise ValueError("--tls needs --tls-cert-file and --tls-key-file")
+    return TLSConfig(cert, key)
+
+
+def _client_settings(args: argparse.Namespace, environ: Mapping[str, str]) -> dict[str, object]:
+    """Return the password and TLS keyword arguments for :class:`MiniKVClient`."""
+    password = resolve_password(
+        file=args.password_file, file_option_name="--password-file",
+        prompt=args.askpass, environ=environ,
+    )
+    tls = bool(args.tls) or _env_flag(environ, TLS_ENV)
+    ca_file = args.tls_ca_file or (Path(environ[TLS_CA_FILE_ENV])
+                                   if environ.get(TLS_CA_FILE_ENV) else None)
+    server_name = args.tls_server_name or environ.get(TLS_SERVER_NAME_ENV) or None
+    if not tls and (args.tls_ca_file or args.tls_server_name):
+        raise ValueError("--tls-ca-file and --tls-server-name need --tls")
+    return {"password": password, "tls": tls, "tls_ca_file": ca_file if tls else None,
+            "tls_server_name": server_name if tls else None}
+
+
+def _enable_line_editing() -> Callable[[], None] | None:
+    """Enable history and arrow-key editing where :mod:`readline` is available.
+
+    Returns:
+        A function that removes the most recent history entry (used for lines
+        holding a password), or ``None`` without :mod:`readline`.
+    """
     try:
-        import readline  # noqa: F401  (imported for its side effect)
+        import readline
     except ImportError:  # pragma: no cover - e.g. Windows without pyreadline
-        pass
+        return None
+
+    def forget_last() -> None:
+        length = readline.get_current_history_length()
+        if length:
+            readline.remove_history_item(length - 1)
+
+    return forget_last
 
 
 def _run_serve(args: argparse.Namespace) -> int:
@@ -224,6 +340,17 @@ def _run_serve(args: argparse.Namespace) -> int:
         level=args.log_level,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    try:
+        password = resolve_password(option=args.requirepass, file=args.requirepass_file)
+        tls = _server_tls(args, os.environ)
+    except (PasswordSourceError, ValueError) as exc:
+        logger.error("could not start server: %s", exc)
+        return 2
+    if args.requirepass is not None:
+        logger.warning(
+            "--requirepass puts the password on the command line, where other local users can "
+            "see it in the process list; prefer --requirepass-file or MINIKV_PASSWORD_FILE"
+        )
     save_rules = DEFAULT_SAVE_RULES if args.save is None else args.save
     persistence_config = PersistenceConfig(
         directory=args.dir,
@@ -249,14 +376,26 @@ def _run_serve(args: argparse.Namespace) -> int:
         )
     database = Database(memory=memory)
     return run_server(
-        ServerConfig(host=args.host, port=args.port, max_clients=args.max_clients),
+        ServerConfig(
+            host=args.host,
+            port=args.port,
+            max_clients=args.max_clients,
+            password=password,
+            protected_mode=args.protected_mode == "yes",
+            tls=tls,
+        ),
         database,
         PersistenceManager(database, persistence_config),
     )
 
 
 def _run_connect(args: argparse.Namespace) -> int:
-    client = MiniKVClient(args.host, args.port)
+    try:
+        settings = _client_settings(args, os.environ)
+        client = MiniKVClient(args.host, args.port, **settings)  # type: ignore[arg-type]
+    except (PasswordSourceError, ValueError, TLSConfigError) as exc:
+        print(f"minikv connect: {exc}", file=sys.stderr)
+        return 2
     try:
         client.connect()
     except ConnectionError as exc:
@@ -275,23 +414,32 @@ def _run_connect(args: argparse.Namespace) -> int:
                 return 1
             return 0
 
-        _enable_line_editing()
+        forget_line = _enable_line_editing()
+        security = (" over TLS" if client.tls else "") + (
+            ", authenticated" if client.authenticates else ""
+        )
         return Repl(
             client,
             prompt=f"{args.host}:{args.port}> ",
             show_banner=not args.no_banner,
-            banner=f"Connected to MiniKV at {args.host}:{args.port}. "
+            banner=f"Connected to MiniKV at {args.host}:{args.port}{security}. "
             "Type HELP for commands, QUIT to exit.",
+            forget_line=forget_line,
         ).run()
 
 
 def _run_benchmark(args: argparse.Namespace) -> int:
     import json
 
+    try:
+        security = _client_settings(args, os.environ)
+    except (PasswordSourceError, ValueError) as exc:
+        print(f"minikv benchmark: {exc}", file=sys.stderr)
+        return 2
     config = BenchmarkConfig(
         host=args.host, port=args.port, requests=args.requests, clients=args.clients,
         pipeline=args.pipeline, data_size=args.data_size, keyspace=args.keyspace,
-        tests=args.tests,
+        tests=args.tests, **security,  # type: ignore[arg-type]
     )
     if not args.json:
         print(f"Benchmarking MiniKV at {args.host}:{args.port} "
@@ -328,5 +476,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_connect(args)
     if args.mode == "benchmark":
         return _run_benchmark(args)
-    _enable_line_editing()
-    return Repl(Database(), show_banner=not args.no_banner).run()
+    return Repl(
+        Database(), show_banner=not args.no_banner, forget_line=_enable_line_editing()
+    ).run()
