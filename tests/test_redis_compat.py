@@ -6,11 +6,16 @@ not installed, so they never become a hard dependency.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
+from minikv.auth import Secret
+from minikv.tls import TLSConfig
 from tests.helpers import ServerThread
 
 
@@ -90,3 +95,62 @@ def test_redis_cli(server: ServerThread) -> None:
     assert cli("GET", "greeting") == "hello world"
     assert cli("TTL", "greeting") == "100"
     assert cli("BOGUS").startswith("ERR unknown command")
+
+
+# --- authentication and TLS ----------------------------------------------------------------
+
+PASSWORD = "test-only-password"
+CERTS = Path(__file__).parent / "tls"
+
+
+def _secured(server_factory: Callable[..., ServerThread], tls: bool = False) -> ServerThread:
+    config: dict[str, object] = {"password": Secret(PASSWORD)}
+    if tls:
+        config["tls"] = TLSConfig(CERTS / "server.pem", CERTS / "server.key")
+    return server_factory(**config)
+
+
+@pytest.mark.parametrize("tls", [False, True])
+def test_redis_py_password_and_tls(server_factory: Callable[..., ServerThread], tls: bool) -> None:
+    redis = pytest.importorskip("redis")
+    running = _secured(server_factory, tls)
+    options: dict[str, object] = {"port": running.port, "protocol": 2, "decode_responses": True}
+    if tls:
+        options.update(ssl=True, ssl_ca_certs=str(CERTS / "ca.pem"), ssl_cert_reqs="required")
+    anonymous = redis.Redis(**options)
+    with pytest.raises(redis.AuthenticationError):
+        anonymous.get("k")
+    wrong = redis.Redis(password="wrong-test-only", **options)
+    with pytest.raises(redis.AuthenticationError):
+        wrong.ping()
+    client = redis.Redis(password=PASSWORD, **options)
+    try:
+        assert client.set("k", "v") is True
+        assert client.get("k") == "v"
+        named = redis.Redis(username="default", password=PASSWORD, **options)
+        assert named.get("k") == "v"
+        named.close()
+    finally:
+        client.close()
+        anonymous.close()
+        wrong.close()
+
+
+@pytest.mark.skipif(shutil.which("redis-cli") is None, reason="redis-cli is not installed")
+@pytest.mark.parametrize("tls", [False, True])
+def test_redis_cli_password_and_tls(server_factory: Callable[..., ServerThread], tls: bool) -> None:
+    running = _secured(server_factory, tls)
+    base = ["redis-cli", "-p", str(running.port)]
+    if tls:
+        base += ["--tls", "--cacert", str(CERTS / "ca.pem")]
+
+    def cli(*args: str, password: str | None = PASSWORD) -> str:
+        env = {**os.environ, **({"REDISCLI_AUTH": password} if password else {})}
+        result = subprocess.run([*base, *args], capture_output=True, text=True, timeout=10,
+                                env=env, check=False)
+        return (result.stdout + result.stderr).strip()
+
+    assert "NOAUTH" in cli("PING", password=None)
+    assert cli("SET", "greeting", "hello") == "OK"
+    assert cli("GET", "greeting") == "hello"
+    assert "WRONGPASS" in cli("PING", password="wrong-test-only")
