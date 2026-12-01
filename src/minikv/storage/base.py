@@ -12,6 +12,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from minikv.clock import Clock
+from minikv.storage.eviction import MemoryConfig
 from minikv.storage.values import Value
 
 
@@ -21,6 +22,12 @@ class StorageBackend(ABC):
     Implementations must be safe to call from multiple threads. Expiry
     timestamps are absolute times in milliseconds since the Unix epoch, as
     reported by :attr:`clock`.
+
+    Backends also track what eviction needs: an estimate of the memory each
+    key uses and when (LRU) or how often (LFU) it was accessed. A key counts
+    as *accessed* when a command looks it up: :meth:`get` and :meth:`touch`
+    do; :meth:`peek`, :meth:`exists`, :meth:`get_expiry` and :meth:`set` do
+    not. This matches which Redis commands update a key's LRU/LFU data.
     """
 
     @property
@@ -32,8 +39,21 @@ class StorageBackend(ABC):
     def get(self, key: str) -> Value | None:
         """Return the value stored at ``key``, or ``None`` if absent or expired.
 
-        Container values are returned by reference: callers that change them
-        in place must call :meth:`modified` afterwards.
+        Counts as an access of the key. Container values are returned by
+        reference: callers that change them in place must call
+        :meth:`modified` afterwards.
+        """
+
+    @abstractmethod
+    def peek(self, key: str) -> Value | None:
+        """Like :meth:`get`, but without counting as an access of the key."""
+
+    @abstractmethod
+    def touch(self, key: str) -> bool:
+        """Count an access of ``key`` without reading it.
+
+        Returns:
+            ``True`` if the key exists, ``False`` otherwise.
         """
 
     @abstractmethod
@@ -44,8 +64,13 @@ class StorageBackend(ABC):
         expire_at: int | None = None,
         *,
         keep_ttl: bool = False,
+        touch: bool = False,
     ) -> None:
         """Store ``value`` at ``key``, overwriting any existing value.
+
+        A new key starts with fresh access data. Overwriting an existing key
+        keeps its access data; commands that have not looked the key up yet
+        pass ``touch=True`` to count the write as an access, as Redis does.
 
         Args:
             key: The key.
@@ -53,6 +78,7 @@ class StorageBackend(ABC):
             expire_at: Absolute expiry time in milliseconds, or ``None`` for a
                 key without expiry. Ignored when ``keep_ttl`` is true.
             keep_ttl: Preserve the key's existing expiry instead of replacing it.
+            touch: Count overwriting an existing key as an access.
 
         Raises:
             ValueError: If both ``expire_at`` and ``keep_ttl`` are given.
@@ -147,4 +173,46 @@ class StorageBackend(ABC):
 
         Returns:
             The number of keys removed.
+        """
+
+    # -- memory accounting and eviction -------------------------------------------
+
+    @property
+    @abstractmethod
+    def memory_config(self) -> MemoryConfig:
+        """The memory limit and eviction policy."""
+
+    @memory_config.setter
+    @abstractmethod
+    def memory_config(self, config: MemoryConfig) -> None:
+        """Replace the memory limit and eviction policy."""
+
+    @property
+    @abstractmethod
+    def used_memory(self) -> int:
+        """Estimated memory used by all live keys, values and their bookkeeping, in bytes."""
+
+    @abstractmethod
+    def memory_usage(self, key: str) -> int | None:
+        """Estimated memory used by ``key`` in bytes, or ``None`` if it does not exist."""
+
+    @abstractmethod
+    def idle_time(self, key: str) -> int | None:
+        """Milliseconds since ``key`` was last accessed, or ``None`` if it does not exist."""
+
+    @abstractmethod
+    def access_frequency(self, key: str) -> int | None:
+        """The (decayed) LFU counter of ``key``, or ``None`` if it does not exist.
+
+        The counter only changes while an LFU policy is configured.
+        """
+
+    @abstractmethod
+    def eviction_candidate(self) -> str | None:
+        """Choose the next key to evict according to :attr:`memory_config`.
+
+        The key is not removed; the caller deletes it.
+
+        Returns:
+            A key, or ``None`` if the policy forbids eviction or no key is eligible.
         """

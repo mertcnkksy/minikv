@@ -55,7 +55,7 @@ def _make_expire_handler(name: str, unit_ms: int, absolute: bool) -> CommandHand
         if not fits_int64(scaled) or not fits_int64(expire_at):
             raise InvalidExpireTimeError(name)
 
-        if not ctx.storage.exists(key):
+        if not ctx.storage.touch(key):
             return 0
         current = ctx.storage.get_expiry(key)
         # A key without expiry behaves as if its TTL were infinite for GT/LT.
@@ -121,7 +121,10 @@ def cmd_pexpiretime(ctx: CommandContext, args: Sequence[str]) -> Response:
 
 def cmd_persist(ctx: CommandContext, args: Sequence[str]) -> Response:
     """``PERSIST key`` - remove a key's expiry; 1 if removed, 0 otherwise."""
-    return 1 if ctx.storage.clear_expiry(args[0]) else 0
+    key = args[0]
+    if not ctx.storage.touch(key):
+        return 0
+    return 1 if ctx.storage.clear_expiry(key) else 0
 
 
 _FLAGS = "[NX|XX|GT|LT]"

@@ -133,6 +133,9 @@ class CommandSpec:
             ``DEL key [key ...]`` has arity ``-2``.
         summary: One-line description shown by ``HELP``.
         usage: Usage synopsis, e.g. ``"GET key"``.
+        denyoom: Whether the command may grow memory and is therefore refused
+            with an ``OOM`` error when the memory limit is exceeded and nothing
+            can be evicted (Redis' ``denyoom`` command flag).
     """
 
     name: str
@@ -140,6 +143,7 @@ class CommandSpec:
     arity: int
     summary: str
     usage: str
+    denyoom: bool = False
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():

@@ -64,15 +64,24 @@ def test_default_registry_contents_and_order() -> None:
         "BGREWRITEAOF", "BGSAVE", "DBSIZE", "DECR", "DECRBY", "DEL", "ECHO", "EXISTS", "EXPIRE",
         "EXPIREAT", "EXPIRETIME", "FLUSHDB", "GET", "HDEL", "HELLO", "HEXISTS", "HGET",
         "HGETALL", "HINCRBY", "HKEYS", "HLEN", "HMGET", "HSET", "HVALS", "INCR", "INCRBY",
-        "KEYS", "LASTSAVE", "LINDEX", "LLEN", "LPOP", "LPUSH", "LRANGE", "PERSIST", "PEXPIRE",
+        "KEYS", "LASTSAVE", "LINDEX", "LLEN", "LPOP", "LPUSH", "LRANGE", "OBJECT", "PERSIST",
+        "PEXPIRE",
         "PEXPIREAT", "PEXPIRETIME", "PING", "PTTL", "RPOP", "RPUSH", "SADD", "SAVE", "SCARD",
         "SDIFF", "SET", "SINTER", "SISMEMBER", "SMEMBERS", "SREM", "SUNION", "TTL", "TYPE",
     ]
     assert [spec.name for spec in registry] == registry.names()
-    assert len(registry) == 53
+    assert len(registry) == 54
 
 
 def test_default_registry_returns_independent_instances() -> None:
     first = default_registry()
     first.register(CommandSpec("EXTRA", _noop, 1, "s", "u"))
     assert "EXTRA" not in default_registry()
+
+
+def test_denyoom_flags_match_redis() -> None:
+    """Commands Redis flags ``denyoom`` (checked with ``COMMAND INFO`` on Redis 7.0)."""
+    flagged = [spec.name for spec in default_registry() if spec.denyoom]
+    assert flagged == [
+        "DECR", "DECRBY", "HINCRBY", "HSET", "INCR", "INCRBY", "LPUSH", "RPUSH", "SADD", "SET",
+    ]

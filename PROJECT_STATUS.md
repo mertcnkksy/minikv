@@ -5,7 +5,7 @@ it at the end of every milestone. Everything below was verified against the sour
 history, test runs and GitHub Actions logs on the date shown; re-check anything that may have
 changed since.
 
-**Last updated:** 2026-12-01 (after the v0.7.0 release)
+**Last updated:** 2026-12-01 (v0.8.0 features committed to `main`; not released yet)
 
 ## Snapshot
 
@@ -13,14 +13,14 @@ changed since.
 |------|-------|
 | Current version | **0.7.0** (`src/minikv/__init__.py`) |
 | Branch | `main` (only branch; local and `origin/main` in sync) |
-| Latest commit | `1486fbb` chore: release v0.7.0 (2026-12-01) |
+| Latest commits | `feat: add maxmemory limits and Redis-compatible eviction policies`, after `665ca8e` fix: match Redis unknown command error formatting (both 2026-12-01) |
 | Latest tag | `v0.7.0` → `1486fbb`, pushed by the maintainer on 2026-11-30 23:40 UTC |
-| CI on `main` (`1486fbb`) | ✅ run 46537463644 — all jobs green |
+| CI on `main` | `c469921`: ✅ run 46540156558. v0.8.0 commits: see `gh run list -R mertcnkksy/minikv` (record the result here) |
 | CI on tag `v0.7.0` | ✅ run 46538725463 — all jobs green, including **Publish** |
 | Docker image | `ghcr.io/mertcnkksy/minikv:0.7.0`, `:0.7`, `:latest` (first published image) |
-| Commands | 53 |
-| Tests | 551 collected and passing locally |
-| Source size | ~5,300 lines in `src/minikv`, ~4,850 lines in `tests` |
+| Commands | 54 (`OBJECT` added in v0.8.0) |
+| Tests | **809** collected and passing locally (78 differential tests against Redis 7.0.15) |
+| Release state | v0.8.0 implemented on `main`, CHANGELOG under `[Unreleased]`; release commit and tag pending |
 
 ## Completed milestones
 
@@ -35,8 +35,9 @@ changed since.
 | — | 2026-12-01 | `ec3c4a7` | CI repaired (Docker smoke test TTL, Node 24 actions), MIT license |
 | 0.7.0 | 2026-12-01 | `8546833`, `f763792`, `2c26656`, `1486fbb` | Hash, List, Set types; snapshot v2; differential tests vs. Redis |
 
-Full Git history (13 commits): `a5ab82c` initial commit → `e08df7e` → `fad3c77` (merge of the
-GitHub-created repository) → the commits above. Tags `v0.1.0`–`v0.7.0` all exist on `origin`.
+Full Git history (14 commits): `a5ab82c` initial commit → `e08df7e` → `fad3c77` (merge of the
+GitHub-created repository) → the commits above → `c469921` (CLAUDE.md, PROJECT_STATUS.md).
+Tags `v0.1.0`–`v0.7.0` all exist on `origin`.
 
 ## Current features
 
@@ -65,12 +66,48 @@ GitHub-created repository) → the commits above. Tags `v0.1.0`–`v0.7.0` all e
 - Docker image (non-root, health check, `/data` volume, AOF on by default), Compose file,
   smoke test script; CI with tests, Redis compatibility, Docker, benchmark and GHCR publish.
 
+## v0.8.0 on `main` (memory limit and eviction, unreleased)
+
+Design agreed with the maintainer on 2026-12-01: `sys.getsizeof`-based estimate with sampling for
+containers; all eight Redis policies; Redis' approximated algorithms (sampling + 16-entry pool,
+logarithmic LFU counter with decay); only `OBJECT FREQ`/`IDLETIME` as new commands (no `CONFIG`,
+`INFO`, `MEMORY`); configuration through `minikv serve` options.
+
+- `storage/eviction.py`: `EvictionPolicy`, `MemoryConfig`, `parse_memory_size`, LFU functions,
+  `EvictionPool`. `storage/values.py`: `estimate_size()` (first 16 elements sampled).
+- `InMemoryStorage`: per-key `_KeyMeta` (size, access ms, LFU counter, positions in `_keys` and
+  `_volatile` for O(1) sampling); sizes maintained only while a limit is set (`_sizing`), measured
+  once when a limit is enabled; new interface methods `peek`, `touch`, `set(touch=)`,
+  `memory_config`, `used_memory`, `memory_usage`, `idle_time`, `access_frequency`,
+  `eviction_candidate`.
+- Engine: limit enforced before every command, evictions sent to write listeners as `DEL`,
+  `OutOfMemoryError` for `denyoom` commands, `Database.loading()` used by
+  `PersistenceManager.load()`.
+- Touch semantics changed to match Redis: `SET`, `EXPIRE` family and `PERSIST` touch, `TYPE`
+  does not (verified per command against Redis 7.0 with `OBJECT FREQ`).
+- Separate bug fix found by the new differential tests: unknown-command error text now matches
+  Redis (trailing space, 128-character preview).
+- Docs: README section "Memory Limit and Eviction", CLI table, `OBJECT` table, library example,
+  limitations; CHANGELOG `[Unreleased]`; AGENTS.md "Memory Limit Rules" and scope sentence fixed;
+  CLAUDE.md layout/decisions.
+
+Measurements (2-core sandbox VM, Python 3.13, indicative):
+
+| Check | Result |
+|-------|--------|
+| Estimate vs. `tracemalloc` | 92 % (50k × 10-byte strings), 94 % (same with `EX`), 98 % (1,000-byte strings), 99–100 % (hashes/lists/sets of 50–100 elements), 96 % (lists built one push at a time) |
+| `Database.execute` overhead vs. 0.7.0 | `SET` +0.2–0.3 µs without limit, +0.7–0.8 µs with a 1 GB limit; `GET` +0.0–0.6 µs |
+| `minikv benchmark -P 16` vs. 0.7.0 | 3–7 % lower without limit, ~10 % lower with a limit; noise of the same order |
+| Eviction smoke (50k `SET` with `EX`, 2 MB limit) | every policy settles at ≤ 2 MB with ~4,000 keys kept |
+
 ## Test and verification results
 
 | Check | Result |
 |-------|--------|
-| Local suite (Python 3.13.18, Linux sandbox, 2026-12-01) | **551 passed** in ~10 s, 0 skipped (`redis-server` 7.0.15 and redis-py 8.2.0 installed) |
-| Redis compatibility + differential tests, local | 14 passed against Redis 7.0.15 |
+| Local suite, committed code (Python 3.13.18, 2026-12-01) | **551 passed** in ~10 s, 0 skipped (`redis-server` 7.0.15 and redis-py 8.2.0 installed) |
+| Local suite, v0.8.0 | **809 passed** in ~12 s, 0 skipped |
+| Differential tests, local, v0.8.0 | 78 passed against Redis 7.0.15 (63 access-semantics cases, 5 OOM policies, unknown-command and `OBJECT` cases) |
+| New differential tests vs. Redis 8.0 | **not yet verified** — building Redis 8 in the sandbox was not permitted; CI runs them against 8.0.5 |
 | Differential stress run, local (during v0.7.0 work) | 100,000 random commands: replies identical to Redis 7.0 |
 | CI tag run 46538725463 — Linux/macOS | 537 passed, 14 skipped (Redis tools not installed in that job, by design) |
 | CI tag run 46538725463 — Windows | 541 passed, 14 skipped (4 extra `SIGBREAK` parametrisations in `test_shutdown.py`) |
@@ -109,6 +146,12 @@ git ls-remote --tags origin                           # pushed tags
 | Differential tests against real `redis-server`, CI fails on skip | Turns "Redis-compatible" into a verified claim |
 | Docker smoke test accepts `TTL` 3590–3600 | Slow runners legitimately round 3600 down to 3599 |
 | Tags pushed by the maintainer | Claude's sandbox proxy blocks tag pushes (HTTP 403); not to be bypassed |
+| `maxmemory` limits a dataset *estimate* | RSS is not portable in the stdlib and never shrinks after deletions in CPython |
+| Container sizes sampled (first 16 elements) | Keeps every write O(1); same idea as Redis' `MEMORY USAGE` |
+| Sizes maintained only while a limit is set | Measured overhead; access times always tracked so `OBJECT IDLETIME` works like Redis |
+| Redis' approximated LRU/LFU (sampling + pool) | Same behaviour and tunables as Redis; deterministic in tests via seeded `rng` + `ManualClock` |
+| Evictions logged as `DEL`; no eviction while loading | AOF replay reproduces memory; matches Redis |
+| Access = key lookup, per Redis | `SET`/`EXPIRE`/`PERSIST` touch, `EXISTS`/`TYPE`/`TTL`/`OBJECT` do not; checked per command against Redis |
 
 ## Known bugs, risks and technical debt
 
@@ -126,14 +169,12 @@ git ls-remote --tags origin                           # pushed tags
 - Snapshots are loaded fully into memory; `KEYS` scans the whole keyspace.
 - Group-commit `fsync` runs on the event-loop thread (all clients pause, as in Redis).
 - GIL: background threads share the CPU with the event loop.
-- **Documentation debt:**
-  - `AGENTS.md` "Hard Constraints" still says "the roadmap is complete" (written before the
-    v0.7.0–v1.0.0 roadmap).
-  - README "Known Limitations" says background copies grow with the *number of keys*, and the
-    "Point-in-time background jobs" bullet calls the copy "references to immutable strings";
-    both predate container values (see above).
-  - README performance tables were measured with 0.3.0 and 0.6.0; no 0.7.0 measurements.
-  - CHANGELOG headings had no release dates until this update.
+- **Documentation debt:** README performance tables were measured with 0.3.0 and 0.6.0 (no
+  0.7.0/0.8.0 table; the 0.8.0 overhead is documented in the memory section). The AGENTS.md
+  scope sentence and the README background-copy notes were fixed in v0.8.0.
+- **Memory estimate limits:** containers whose first 16 elements are much smaller than the rest
+  are underestimated; the process uses more than `maxmemory` (interpreter, buffers, background
+  copies). Documented in the README.
 - **Unverified:** whether the GHCR package `minikv` is public (cannot be queried from the
   sandbox). Check *Packages → minikv → Package settings* on GitHub; README `docker pull`
   instructions need it to be public.
@@ -144,26 +185,17 @@ git ls-remote --tags origin                           # pushed tags
 
 ## Unfinished work
 
-- Commit (with the maintainer's approval) the documentation added on 2026-12-01:
-  `CLAUDE.md`, `PROJECT_STATUS.md`, CHANGELOG dates/architecture notes.
-- Verify GHCR package visibility (maintainer, on GitHub).
-- Fix the documentation debt listed above (AGENTS.md scope sentence, README limitations).
-- No source code work is in progress; the working tree had no uncommitted code changes.
+1. v0.8.0 code is committed and pushed (`fix:` unknown-command error text, `feat:` memory
+   limit). Record the CI result of those commits in the snapshot above.
+2. **Watch CI**, especially the new differential tests against Redis 8.0.5 and the Docker job
+   (the Docker smoke test could not run locally: no Docker daemon in the sandbox).
+3. **Release v0.8.0** (checklist in CLAUDE.md): version bump, CHANGELOG heading/date, README
+   status and roadmap ✅, AGENTS.md current release; the maintainer creates and pushes the tag.
+4. Verify GHCR package visibility (maintainer, on GitHub).
 
-## Next milestone: v0.8.0 — memory limit and eviction
+## Next milestone after v0.8.0: v0.9.0 — authentication, protected mode, TLS
 
-Agreed scope (README roadmap): a memory limit (`maxmemory`) with LRU/LFU eviction.
-Not started; no design written yet.
-
-Proposals to confirm with the maintainer before coding (not yet agreed):
-
-- Memory accounting that covers all four value types in pure Python (e.g. `sys.getsizeof`-based
-  vs. a cheaper approximation).
-- Which `maxmemory-policy` values to support (e.g. `noeviction` with Redis' `OOM` error,
-  `allkeys-lru`, `allkeys-lfu`, `volatile-*`), configured through `minikv serve` options.
-- AOF interaction: evicted keys must reach the log (as `DEL`) so replay matches memory.
-- Tests: unit tests with `ManualClock`, plus differential tests only where Redis behaviour is
-  deterministic.
+Not started; propose a design to the maintainer first.
 
 ## Roadmap
 
@@ -171,6 +203,6 @@ Proposals to confirm with the maintainer before coding (not yet agreed):
 |---------|-------|--------|
 | 0.1.0–0.6.0 | Core, expiry, server, persistence, Docker/CI, group commit | ✅ |
 | 0.7.0 | Hash, List, Set types; differential tests vs. Redis | ✅ |
-| 0.8.0 | Memory limit (`maxmemory`) with LRU/LFU eviction | Next |
+| 0.8.0 | Memory limit (`maxmemory`) with LRU/LFU eviction | On `main`, release pending |
 | 0.9.0 | Authentication, protected mode, TLS | Planned |
 | 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | Planned |

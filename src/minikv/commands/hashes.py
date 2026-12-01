@@ -103,7 +103,8 @@ def cmd_hincrby(ctx: CommandContext, args: Sequence[str]) -> Response:
 
 HASH_COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
-        "HSET", cmd_hset, -4, "Set one or more hash fields.", "HSET key field value [field value ...]"
+        "HSET", cmd_hset, -4, "Set one or more hash fields.", "HSET key field value [field value ...]",
+        denyoom=True,
     ),
     CommandSpec("HGET", cmd_hget, 3, "Get the value of a hash field.", "HGET key field"),
     CommandSpec(
@@ -121,5 +122,6 @@ HASH_COMMANDS: tuple[CommandSpec, ...] = (
         4,
         "Increment the integer value of a hash field.",
         "HINCRBY key field increment",
+        denyoom=True,
     ),
 )

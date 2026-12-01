@@ -136,3 +136,16 @@ class IncrementOverflowError(CommandError):
 
     def __init__(self) -> None:
         super().__init__("increment or decrement would overflow")
+
+
+class OutOfMemoryError(CommandError):
+    """Raised when a command that may grow memory runs while over ``maxmemory``.
+
+    Only raised when nothing could be evicted, either because the policy is
+    ``noeviction`` or because no key is eligible for eviction.
+    """
+
+    prefix = "OOM"
+
+    def __init__(self) -> None:
+        super().__init__("command not allowed when used memory > 'maxmemory'.")

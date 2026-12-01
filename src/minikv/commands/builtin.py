@@ -107,11 +107,15 @@ def cmd_set(ctx: CommandContext, args: Sequence[str]) -> Response:
     """
     key, value, *rest = args
     options = parse_set_options(rest, ctx.now_ms())
+    # Like Redis, SET looks the key up first, which counts as an access for LRU/LFU.
     if options.condition is not None:
-        exists = ctx.storage.exists(key)
+        exists = ctx.storage.touch(key)
         if (options.condition == "NX") == exists:
             return None
-    ctx.storage.set(key, value, options.expire_at, keep_ttl=options.keep_ttl)
+        touch = False
+    else:
+        touch = True
+    ctx.storage.set(key, value, options.expire_at, keep_ttl=options.keep_ttl, touch=touch)
     # Log a time-independent form: absolute expiry, and no NX/XX (already applied).
     canonical = ["SET", key, value]
     if options.expire_at is not None:
@@ -129,7 +133,7 @@ def cmd_get(ctx: CommandContext, args: Sequence[str]) -> Response:
 
 def cmd_type(ctx: CommandContext, args: Sequence[str]) -> Response:
     """``TYPE key`` - ``string``, ``hash``, ``list``, ``set``, or ``none`` if missing."""
-    value = ctx.storage.get(args[0])
+    value = ctx.storage.peek(args[0])  # TYPE does not count as an access, as in Redis
     return SimpleString("none" if value is None else type_name(value))
 
 
@@ -207,18 +211,35 @@ CORE_COMMANDS: tuple[CommandSpec, ...] = (
         -3,
         "Set a key's value, optionally with a condition or expiry.",
         "SET key value [NX|XX] [EX s|PX ms|EXAT ts|PXAT ms-ts|KEEPTTL]",
+        denyoom=True,
     ),
     CommandSpec("GET", cmd_get, 2, "Get the value of a key.", "GET key"),
     CommandSpec("DEL", cmd_del, -2, "Delete one or more keys.", "DEL key [key ...]"),
     CommandSpec("EXISTS", cmd_exists, -2, "Count how many of the keys exist.", "EXISTS key [key ...]"),
     CommandSpec("KEYS", cmd_keys, 2, "Find all keys matching a glob pattern.", "KEYS pattern"),
     CommandSpec("TYPE", cmd_type, 2, "Get the type of the value stored at a key.", "TYPE key"),
-    CommandSpec("INCR", cmd_incr, 2, "Increment the integer value of a key by one.", "INCR key"),
-    CommandSpec("DECR", cmd_decr, 2, "Decrement the integer value of a key by one.", "DECR key"),
     CommandSpec(
-        "INCRBY", cmd_incrby, 3, "Increment the integer value of a key.", "INCRBY key increment"
+        "INCR",
+        cmd_incr,
+        2,
+        "Increment the integer value of a key by one.",
+        "INCR key",
+        denyoom=True,
     ),
     CommandSpec(
-        "DECRBY", cmd_decrby, 3, "Decrement the integer value of a key.", "DECRBY key decrement"
+        "DECR",
+        cmd_decr,
+        2,
+        "Decrement the integer value of a key by one.",
+        "DECR key",
+        denyoom=True,
+    ),
+    CommandSpec(
+        "INCRBY", cmd_incrby, 3, "Increment the integer value of a key.", "INCRBY key increment",
+        denyoom=True,
+    ),
+    CommandSpec(
+        "DECRBY", cmd_decrby, 3, "Decrement the integer value of a key.", "DECRBY key decrement",
+        denyoom=True,
     ),
 )

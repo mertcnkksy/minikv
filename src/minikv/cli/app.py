@@ -23,6 +23,10 @@ from minikv.client import MiniKVClient
 from minikv.constants import DEFAULT_HOST, DEFAULT_PORT
 from minikv.engine import Database
 from minikv.errors import MiniKVError
+from minikv.storage import EvictionPolicy, MemoryConfig, parse_memory_size
+from minikv.storage.eviction import MAX_SAMPLES, MIN_SAMPLES
+
+logger = logging.getLogger(__name__)
 
 _EPILOG = f"""\
 examples:
@@ -30,6 +34,7 @@ examples:
   minikv serve --port {DEFAULT_PORT}              start the server (snapshots in the current dir)
   minikv serve --dir data --appendonly  log every write to data/appendonly.aof
   minikv serve --save ""              pure in-memory server, nothing written to disk
+  minikv serve --maxmemory 100mb --maxmemory-policy allkeys-lru   cache with LRU eviction
   minikv connect                      shell connected to the server
   minikv connect SET greeting hello   run one command and exit
   minikv benchmark -n 100000 -P 16    measure throughput and latency
@@ -67,6 +72,24 @@ def _non_negative_int(value: str) -> int:
         raise argparse.ArgumentTypeError(f"invalid integer: {value!r}") from None
     if number < 0:
         raise argparse.ArgumentTypeError("must not be negative")
+    return number
+
+
+def _memory_size(value: str) -> int:
+    """argparse type for Redis-style memory sizes such as ``100mb``."""
+    try:
+        return parse_memory_size(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid memory size: {value!r} (examples: 0, 1048576, 100mb, 1gb)"
+        ) from None
+
+
+def _samples(value: str) -> int:
+    """argparse type for ``--maxmemory-samples``."""
+    number = _positive_int(value)
+    if not MIN_SAMPLES <= number <= MAX_SAMPLES:
+        raise argparse.ArgumentTypeError(f"must be between {MIN_SAMPLES} and {MAX_SAMPLES}")
     return number
 
 
@@ -134,6 +157,21 @@ def build_parser() -> argparse.ArgumentParser:
     persistence.add_argument("--appendfsync", default="everysec",
                              choices=["always", "everysec", "no"],
                              help="append-only file fsync policy (default: everysec)")
+    memory = serve.add_argument_group("memory limit and eviction")
+    memory.add_argument("--maxmemory", type=_memory_size, default=0, metavar="SIZE",
+                        help="limit for the estimated dataset size, e.g. 100mb or 1gb "
+                             "(k/m/g = 1000^n, kb/mb/gb = 1024^n); 0 = no limit (default: 0)")
+    memory.add_argument("--maxmemory-policy", default=EvictionPolicy.NOEVICTION.value,
+                        choices=[policy.value for policy in EvictionPolicy], metavar="POLICY",
+                        help="what to do at the limit: "
+                             + ", ".join(policy.value for policy in EvictionPolicy)
+                             + " (default: noeviction)")
+    memory.add_argument("--maxmemory-samples", type=_samples, default=5, metavar="N",
+                        help=f"keys sampled per eviction, {MIN_SAMPLES}-{MAX_SAMPLES} (default: 5)")
+    memory.add_argument("--lfu-log-factor", type=_non_negative_int, default=10, metavar="N",
+                        help="how slowly LFU counters grow (default: 10)")
+    memory.add_argument("--lfu-decay-time", type=_non_negative_int, default=1, metavar="MINUTES",
+                        help="minutes per LFU counter decrement; 0 = no decay (default: 1)")
 
     connect = modes.add_parser("connect", help="connect to a running MiniKV server")
     connect.add_argument("--host", default=DEFAULT_HOST, help=f"server host (default: {DEFAULT_HOST})")
@@ -189,7 +227,20 @@ def _run_serve(args: argparse.Namespace) -> int:
         aof_filename=args.appendfilename,
         aof_fsync=args.appendfsync,
     )
-    database = Database()
+    memory = MemoryConfig(
+        maxmemory=args.maxmemory,
+        policy=EvictionPolicy(args.maxmemory_policy),
+        samples=args.maxmemory_samples,
+        lfu_log_factor=args.lfu_log_factor,
+        lfu_decay_time=args.lfu_decay_time,
+    )
+    if memory.limited:
+        logger.info(
+            "memory limit %d bytes (estimated dataset size), policy %s",
+            memory.maxmemory,
+            memory.policy,
+        )
+    database = Database(memory=memory)
     return run_server(
         ServerConfig(host=args.host, port=args.port, max_clients=args.max_clients),
         database,

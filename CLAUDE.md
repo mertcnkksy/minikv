@@ -28,8 +28,7 @@ This file holds the rules that rarely change; the current state lives elsewhere.
 - **Never commit or push without the maintainer's explicit approval** in the current
   conversation. Approval for one push does not cover later ones.
 - Propose new features or behaviour changes before implementing them; the agreed roadmap is
-  in PROJECT_STATUS.md and the README. (AGENTS.md still says "the roadmap is complete"; that
-  sentence predates the v0.7.0–v1.0.0 roadmap and is superseded by it.)
+  in PROJECT_STATUS.md and the README.
 
 ## Project purpose
 
@@ -64,7 +63,7 @@ src/minikv/
 ├── __init__.py        # public API, __version__ (the single source of the version)
 ├── __main__.py        # python -m minikv
 ├── constants.py       # DEFAULT_HOST 127.0.0.1, DEFAULT_PORT 6380 (not 6379, to run next to Redis)
-├── engine.py          # Database: dispatch, lock, write listeners, active expiry
+├── engine.py          # Database: dispatch, lock, write listeners, active expiry, maxmemory
 ├── clock.py           # Clock protocol, SystemClock, ManualClock (only place reading time)
 ├── client.py          # blocking RESP client with pipeline()
 ├── benchmark.py       # load generator behind `minikv benchmark`
@@ -72,9 +71,11 @@ src/minikv/
 ├── responses.py       # SimpleString, str, int, None, list — never formatted text
 ├── commands/          # base.py (CommandSpec, CommandContext, get_* helpers), registry.py,
 │                      # builtin.py, hashes.py, lists.py, sets.py, expiry.py, server.py,
-│                      # persistence.py; __init__.py builds BUILTIN_COMMANDS (53 commands)
-├── storage/           # base.py (StorageBackend), memory.py (dict + expiry heap),
-│                      # values.py (Value = str | dict | deque | set)
+│                      # persistence.py, introspection.py (OBJECT); __init__.py builds
+│                      # BUILTIN_COMMANDS (54 commands)
+├── storage/           # base.py (StorageBackend), memory.py (dict + expiry heap + eviction
+│                      # metadata), eviction.py (MemoryConfig, policies, LFU, pool),
+│                      # values.py (Value = str | dict | deque | set, size estimates)
 ├── persistence/       # manager.py, snapshot.py (format v2), aof.py, fileutil.py
 ├── protocol/          # parser.py (inline), resp.py (RESP2 encode/parse) — no sockets
 ├── server/            # server.py, connection.py, group_commit.py, shutdown.py
@@ -100,8 +101,10 @@ embedded shell uses the same `Database.execute` path.
   word for word** where Redis has an equivalent.
 - Read time only through the clock (`ctx.now_ms()`); expiry times are `int` milliseconds.
 - Read typed values only via `get_string` / `get_hash` / `get_list` / `get_set` (they raise
-  `WRONGTYPE`). After an in-place container change call `ctx.storage.modified(key)` once,
-  and only if something changed. Never leave an empty container in storage.
+  `WRONGTYPE` and count as a key access). Use `storage.peek()` where Redis does not touch the
+  key (e.g. `TYPE`); mark Redis `denyoom` commands with `CommandSpec(..., denyoom=True)`.
+  After an in-place container change call `ctx.storage.modified(key)` once, and only if
+  something changed. Never leave an empty container in storage.
 - Validate arguments in the **same order as Redis** (differential tests compare errors).
 - Time-dependent writes must call `ctx.propagate_as(...)` with an absolute-time equivalent.
 - Never write data files in place (`atomic_write()` or temp file + `os.replace`).
@@ -161,6 +164,9 @@ embedded shell uses the same `Database.execute` path.
   container changes and `INCR` keep the TTL).
 - Deliberate deviation: set replies (`SMEMBERS`, `SINTER`, `SUNION`, `SDIFF`) and `KEYS` are
   **sorted** for deterministic output (Redis order is undefined).
+- Memory limit: checked before every command like Redis; Redis' sampled LRU/LFU with a 16-entry
+  pool; evictions logged as `DEL`; no eviction while loading; `maxmemory` limits an estimate of
+  the dataset (`sys.getsizeof` + bookkeeping allowance), maintained only while a limit is set.
 - Persistence: only commands that changed the dirty counter are logged; relative expiry is
   logged as absolute time; replies wait for group commit; AOF rewrite emits containers in
   batches of 64 elements plus `PEXPIREAT`.

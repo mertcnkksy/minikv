@@ -109,10 +109,12 @@ def cmd_lindex(ctx: CommandContext, args: Sequence[str]) -> Response:
 
 LIST_COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
-        "LPUSH", cmd_lpush, -3, "Prepend elements to a list.", "LPUSH key element [element ...]"
+        "LPUSH", cmd_lpush, -3, "Prepend elements to a list.", "LPUSH key element [element ...]",
+        denyoom=True,
     ),
     CommandSpec(
-        "RPUSH", cmd_rpush, -3, "Append elements to a list.", "RPUSH key element [element ...]"
+        "RPUSH", cmd_rpush, -3, "Append elements to a list.", "RPUSH key element [element ...]",
+        denyoom=True,
     ),
     CommandSpec("LPOP", cmd_lpop, -2, "Remove and get elements from the head.", "LPOP key [count]"),
     CommandSpec("RPOP", cmd_rpop, -2, "Remove and get elements from the tail.", "RPOP key [count]"),

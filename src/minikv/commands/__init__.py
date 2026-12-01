@@ -10,6 +10,7 @@ from minikv.commands.base import (
 from minikv.commands.builtin import CORE_COMMANDS
 from minikv.commands.expiry import EXPIRY_COMMANDS
 from minikv.commands.hashes import HASH_COMMANDS
+from minikv.commands.introspection import INTROSPECTION_COMMANDS
 from minikv.commands.lists import LIST_COMMANDS
 from minikv.commands.persistence import PERSISTENCE_COMMANDS
 from minikv.commands.registry import CommandRegistry
@@ -22,6 +23,7 @@ BUILTIN_COMMANDS = (
     + LIST_COMMANDS
     + SET_COMMANDS
     + EXPIRY_COMMANDS
+    + INTROSPECTION_COMMANDS
     + SERVER_COMMANDS
     + PERSISTENCE_COMMANDS
 )
@@ -38,6 +40,7 @@ __all__ = [
     "CORE_COMMANDS",
     "EXPIRY_COMMANDS",
     "HASH_COMMANDS",
+    "INTROSPECTION_COMMANDS",
     "LIST_COMMANDS",
     "PERSISTENCE_COMMANDS",
     "SERVER_COMMANDS",

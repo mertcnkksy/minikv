@@ -10,6 +10,23 @@ structural changes (new layers, interfaces and data flows).
 
 ### Added
 
+- Memory limit and eviction: `minikv serve --maxmemory SIZE` (Redis units such as `100mb`,
+  `1gb`; `0` = no limit, the default) and `--maxmemory-policy` with all eight Redis policies:
+  `noeviction` (default), `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`,
+  `volatile-lfu`, `volatile-random`, `volatile-ttl`. Tunables `--maxmemory-samples`,
+  `--lfu-log-factor` and `--lfu-decay-time` with Redis' defaults (5, 10, 1).
+- Redis' approximated algorithms: sampled candidates kept in a 16-entry eviction pool, and an
+  8-bit logarithmic LFU counter with time decay.
+- `OOM command not allowed when used memory > 'maxmemory'.` (`OutOfMemoryError`) for the
+  commands Redis flags `denyoom` when nothing can be evicted; `CommandSpec.denyoom`.
+- `OBJECT FREQ`, `OBJECT IDLETIME` and `OBJECT HELP`.
+- `MemoryConfig`, `EvictionPolicy` and `parse_memory_size` in `minikv.storage`;
+  `Database(memory=...)`, `Database.memory_config`, `Database.used_memory`,
+  `Database.evicted_keys` and `Database.loading()`.
+- Storage interface: `peek()`, `touch()`, `set(..., touch=)`, `memory_config`, `used_memory`,
+  `memory_usage()`, `idle_time()`, `access_frequency()`, `eviction_candidate()`.
+- Tests for eviction, accounting invariants and OOM, plus differential tests against Redis for
+  `OBJECT`, `OOM` errors and, command by command, which commands count as a key access.
 - `CLAUDE.md`: persistent working rules for AI assistants (purpose, stack, architecture,
   standards, testing, Git and release rules, decisions to respect).
 - `PROJECT_STATUS.md`: verified current state (version, commits, test and CI results,
@@ -17,6 +34,10 @@ structural changes (new layers, interfaces and data flows).
 
 ### Changed
 
+- `SET`, `EXPIRE`/`PEXPIRE`/`EXPIREAT`/`PEXPIREAT` and `PERSIST` count as an access of the key and
+  `TYPE` does not, matching Redis (this only shows in LRU/LFU data).
+- Evicted keys are written to the append-only file as `DEL`; loading data never evicts.
+- README: "Memory Limit and Eviction" section, corrected notes on background-job memory.
 - CHANGELOG: release dates, an Architecture section per release, version comparison links,
   and the post-0.6.0 fixes folded into the 0.7.0 entry they were released with.
 
@@ -24,6 +45,14 @@ structural changes (new layers, interfaces and data flows).
 
 - The unknown-command error now matches Redis exactly: every argument is followed by a space
   and the argument preview is limited to 128 characters instead of five arguments.
+
+### Architecture
+
+- New module `storage/eviction.py` (policy, configuration, LFU counter, eviction pool) and
+  `commands/introspection.py` (`OBJECT`). `InMemoryStorage` keeps per-key metadata (size, last
+  access, LFU counter, positions in an all-keys and a volatile-keys list for O(1) random
+  sampling). The engine enforces the limit before each command and passes evictions to the write
+  listeners as `DEL`. Sizes are only maintained while a limit is set.
 
 ## [0.7.0] - 2026-12-01
 

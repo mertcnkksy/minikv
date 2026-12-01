@@ -79,7 +79,9 @@ def cmd_sdiff(ctx: CommandContext, args: Sequence[str]) -> Response:
 
 
 SET_COMMANDS: tuple[CommandSpec, ...] = (
-    CommandSpec("SADD", cmd_sadd, -3, "Add members to a set.", "SADD key member [member ...]"),
+    CommandSpec(
+        "SADD", cmd_sadd, -3, "Add members to a set.", "SADD key member [member ...]", denyoom=True
+    ),
     CommandSpec("SREM", cmd_srem, -3, "Remove members from a set.", "SREM key member [member ...]"),
     CommandSpec("SMEMBERS", cmd_smembers, 2, "Get all members of a set.", "SMEMBERS key"),
     CommandSpec(

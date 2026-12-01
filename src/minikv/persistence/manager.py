@@ -129,6 +129,14 @@ class PersistenceManager:
         Raises:
             PersistenceError: If a file is corrupted.
         """
+        with self.database.loading():
+            source = self._load_from_disk()
+        with self._state_lock:
+            self._dirty_at_last_save = self.database.storage.dirty
+        return source
+
+    def _load_from_disk(self) -> str:
+        """Load the AOF or the snapshot (see :meth:`load`) and return the source used."""
         source = "none"
         if self.config.aof_enabled and self.config.aof_path.exists():
             count = load_aof(
@@ -147,9 +155,6 @@ class PersistenceManager:
                 skipped,
             )
             source = "snapshot"
-
-        with self._state_lock:
-            self._dirty_at_last_save = self.database.storage.dirty
         return source
 
     def start(self, *, group_commit: bool = False) -> None:

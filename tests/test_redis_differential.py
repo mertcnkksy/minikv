@@ -7,6 +7,12 @@ differences nobody thought of.
 
 Requires ``redis-server`` on ``PATH`` and is skipped otherwise. CI installs it.
 Verified against Redis 7.0 and 8.0.
+
+The memory-limit tests compare what is deterministic in Redis: ``OOM``
+errors, ``OBJECT`` replies and which commands count as an access for LFU
+(the first access of a new key raises its counter from 5 to 6 with
+certainty). Which key gets evicted is random in both, so eviction itself is
+covered by MiniKV's own tests.
 """
 
 from __future__ import annotations
@@ -15,13 +21,17 @@ import random
 import shutil
 import subprocess
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 
 import pytest
 
+from minikv import Database
 from minikv.client import MiniKVClient
 from minikv.errors import ReplyError
 from minikv.responses import Response, SimpleString
+from minikv.storage import EvictionPolicy, MemoryConfig
 from tests.helpers import ServerThread, free_port, wait_for
+from tests.test_maxmemory import ACCESS_CASES, SETUP
 
 pytestmark = pytest.mark.skipif(
     shutil.which("redis-server") is None, reason="redis-server is not installed"
@@ -33,12 +43,13 @@ UNORDERED = {"SMEMBERS", "SINTER", "SUNION", "SDIFF", "KEYS"}
 Reply = Response | ReplyError
 
 
-@pytest.fixture(scope="module")
-def redis_port() -> Iterator[int]:
+@contextmanager
+def _redis_server(*options: str) -> Iterator[int]:
+    """Run a throw-away ``redis-server`` and yield its port."""
     port = free_port()
     process = subprocess.Popen(
         ["redis-server", "--port", str(port), "--save", "", "--appendonly", "no",
-         "--bind", "127.0.0.1"],
+         "--bind", "127.0.0.1", *options],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     client = MiniKVClient(port=port, timeout=2)
@@ -57,6 +68,12 @@ def redis_port() -> Iterator[int]:
     finally:
         process.terminate()
         process.wait(10)
+
+
+@pytest.fixture(scope="module")
+def redis_port() -> Iterator[int]:
+    with _redis_server() as port:
+        yield port
 
 
 @pytest.fixture
@@ -147,6 +164,10 @@ GENERIC = [
     ["KEYS", "*"], ["DEL", "h", "l"], ["EXISTS", "h", "s", "k"], ["EXPIRE", "s", "100"],
     ["TTL", "s"], ["PERSIST", "s"], ["SET", "s", "now a string"], ["TYPE", "s"],
     ["SADD", "s", "x"], ["DBSIZE"],
+    # OBJECT under the default noeviction policy (IDLETIME values are timing-dependent).
+    ["OBJECT", "FREQ", "k"], ["OBJECT", "FREQ", "missing"], ["OBJECT", "IDLETIME", "missing"],
+    ["OBJECT"], ["OBJECT", "FREQ"], ["OBJECT", "FREQ", "k", "x"], ["OBJECT", "IDLETIME"],
+    ["OBJECT", "freq", "missing"], ["OBJECT", "foo"], ["OBJECT", "Foo", "k"],
     ["NOSUCH"], ["nosuch", "a", "bb"], ["NOSUCH", *[f"arg{i}" for i in range(10)]],
     ["NOSUCH", "x" * 50, "y" * 50, "z" * 50, "w"], ["N" * 200, "a"],
 ]
@@ -202,6 +223,7 @@ def _random_commands(seed: int, count: int) -> list[list[str]]:
         lambda: ["SCARD", key()],
         lambda: [rng.choice(["SINTER", "SUNION", "SDIFF"]), *some(keys, 1, 3)],
         lambda: ["EXISTS", *some(keys)],
+        lambda: ["OBJECT", "FREQ", key()],
     ]
     return [rng.choice(makers)() for _ in range(count)]
 
@@ -210,3 +232,92 @@ def _random_commands(seed: int, count: int) -> list[list[str]]:
 def test_random_workload_matches_redis(compare: Callable[..., None], seed: int) -> None:
     compare(*_random_commands(seed, 400))
     compare(["KEYS", "*"], *[["TYPE", key] for key in ("k1", "k2", "k3", "k4")])
+
+
+# --- memory limit --------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def lfu_redis_port() -> Iterator[int]:
+    # A non-zero maxmemory stops Redis from sharing small integer objects, whose LFU
+    # counters would otherwise be global; 1gb is never reached.
+    with _redis_server("--maxmemory-policy", "allkeys-lfu", "--maxmemory", "1gb") as port:
+        yield port
+
+
+@pytest.mark.parametrize(("setup", "command", "frequency"), ACCESS_CASES)
+def test_access_semantics_match_redis(
+    lfu_redis_port: int,
+    server_factory: Callable[..., ServerThread],
+    setup: str,
+    command: list[str],
+    frequency: int,
+) -> None:
+    memory = MemoryConfig(maxmemory=1024**3, policy=EvictionPolicy.ALLKEYS_LFU)
+    minikv = MiniKVClient(port=server_factory(Database(memory=memory)).port)
+    redis = MiniKVClient(port=lfu_redis_port)
+    redis.execute("FLUSHALL")
+    for step in [*SETUP[setup], command, ["OBJECT", "FREQ", "k"]]:
+        expected = _normalise(step, redis.pipeline([step])[0])
+        actual = _normalise(step, minikv.pipeline([step])[0])
+        if step[0] not in ("PTTL", "EXPIRETIME", "PEXPIRETIME"):  # depend on the clock
+            assert actual == expected, f"{step}: Redis {expected!r}, MiniKV {actual!r}"
+    assert actual == frequency
+    redis.close()
+    minikv.close()
+
+
+@pytest.fixture(scope="module")
+def oom_redis_port() -> Iterator[int]:
+    with _redis_server() as port:
+        yield port
+
+
+OOM_CASES = [
+    ["SET", "x", "1"], ["GET", "seed"], ["INCR", "x"], ["DECRBY", "x", "3"],
+    ["INCRBY", "x", "notint"], ["SET", "seed", "v", "NX", "XX"], ["HSET", "h", "a", "1"],
+    ["HINCRBY", "h", "a", "1"], ["LPUSH", "l", "a"], ["RPUSH", "l", "a"], ["SADD", "s", "a"],
+    ["LPOP", "nolist"], ["SREM", "s", "a"], ["SINTER", "seed"], ["SET", "x"], ["NOSUCH"],
+    ["EXISTS", "seed"], ["TYPE", "seed"], ["DEL", "nokey"], ["PING"], ["ECHO", "a"],
+]
+
+
+@pytest.mark.parametrize(
+    ("policy", "commands"),
+    [
+        ("noeviction", [*OOM_CASES, ["OBJECT", "FREQ", "seed"], ["EXPIRE", "seed", "100"],
+                        ["TTL", "seed"], ["PERSIST", "seed"], ["SET", "y", "1"]]),
+        # Without keys that have an expiry, volatile policies cannot evict anything.
+        ("volatile-lru", OOM_CASES),
+        ("volatile-lfu", OOM_CASES),
+        ("volatile-random", OOM_CASES),
+        ("volatile-ttl", OOM_CASES),
+    ],
+)
+def test_oom_matches_redis(
+    oom_redis_port: int,
+    server_factory: Callable[..., ServerThread],
+    policy: str,
+    commands: list[list[str]],
+) -> None:
+    # A limit of 1 byte is always exceeded once a key exists. (Redis also counts its
+    # own overhead, so it is exceeded even when empty: keep "seed" in place.)
+    redis = MiniKVClient(port=oom_redis_port)
+    redis.execute("CONFIG", "SET", "maxmemory", "0")
+    redis.execute("CONFIG", "SET", "maxmemory-policy", policy)  # before any key exists
+    redis.execute("FLUSHALL")
+    redis.execute("SET", "seed", "abc")
+    redis.execute("CONFIG", "SET", "maxmemory", "1")
+    database = Database(memory=MemoryConfig(maxmemory=1, policy=EvictionPolicy(policy)))
+    database.execute("SET", "seed", "abc")
+    minikv = MiniKVClient(port=server_factory(database).port)
+    try:
+        for command in commands:
+            expected = _normalise(command, redis.pipeline([command])[0])
+            actual = _normalise(command, minikv.pipeline([command])[0])
+            assert actual == expected, f"{command}: Redis {expected!r}, MiniKV {actual!r}"
+    finally:
+        redis.execute("CONFIG", "SET", "maxmemory", "0")
+        redis.execute("CONFIG", "SET", "maxmemory-policy", "noeviction")
+        redis.close()
+        minikv.close()

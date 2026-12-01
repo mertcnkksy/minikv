@@ -22,6 +22,9 @@ core with clean module boundaries, full type hints, and a thorough test suite.
 - **Redis-compatible TCP server** built on `asyncio`, speaking RESP2 with pipelining support
 - **Durable storage:** checksummed binary snapshots and an append-only file (AOF) with
   `always` / `everysec` / `no` fsync policies, background saves, and background AOF compaction
+- **Memory limit with eviction:** `--maxmemory` with all eight Redis policies (`noeviction`,
+  `allkeys-`/`volatile-` × `lru`/`lfu`/`random`, `volatile-ttl`), Redis' sampled LRU/LFU
+  algorithms, `OOM` errors, and evictions logged to the AOF
 - **Group commit:** with `appendfsync always`, all writes executed in one event-loop pass share a
   single `fsync`, and replies are sent only after it — up to 11× faster with the same guarantee
 - **Works with official Redis tooling:** `redis-cli`, `redis-benchmark`, `redis-py`, and plain `telnet`/`nc`
@@ -193,6 +196,11 @@ minikv
 | `--appendonly`       | off                        | Log every write to the append-only file             |
 | `--appendfilename`   | `appendonly.aof`           | Append-only file name                               |
 | `--appendfsync`      | `everysec`                 | `always`, `everysec` or `no`                        |
+| `--maxmemory SIZE`   | `0` (no limit)             | Memory limit, e.g. `100mb`, `1gb` (see [Memory Limit](#memory-limit-and-eviction)) |
+| `--maxmemory-policy` | `noeviction`               | Eviction policy at the limit                        |
+| `--maxmemory-samples`| `5`                        | Keys sampled per eviction (1–64)                    |
+| `--lfu-log-factor`   | `10`                       | How slowly LFU counters grow                        |
+| `--lfu-decay-time`   | `1`                        | Minutes per LFU counter decrement; `0` disables decay |
 
 `connect` options: `--host`, `-p/--port`, `--no-banner`.
 `benchmark` options: see [Performance](#performance).
@@ -278,6 +286,16 @@ Rules shared by all types, all matching Redis:
 expiry), `XX` (only if an expiry exists), `GT`/`LT` (only if the new expiry is later/earlier; a key
 without expiry counts as infinite). A zero or negative `EXPIRE` deletes the key.
 
+### Key introspection
+
+| Command               | Description                                                   | Reply                 |
+|-----------------------|---------------------------------------------------------------|-----------------------|
+| `OBJECT FREQ key`     | LFU access counter (only under an `*-lfu` policy)              | Integer or `(nil)`    |
+| `OBJECT IDLETIME key` | Seconds since the key was last accessed (not under `*-lfu`)    | Integer or `(nil)`    |
+| `OBJECT HELP`         | List the supported subcommands                                | Array of lines        |
+
+`OBJECT ENCODING` and `OBJECT REFCOUNT` are not implemented (MiniKV has no Redis encodings).
+
 ### Server and connection
 
 | Command                 | Description                                              | Reply             |
@@ -346,8 +364,8 @@ safe: the log is first created from the loaded data.
 - **Group commit.** The server shares one flush (and, under `always`, one `fsync`) among all writes
   executed in an event-loop pass and holds every reply until it completes. See below.
 - **Point-in-time background jobs.** `BGSAVE` and `BGREWRITEAOF` copy the dataset under the lock
-  (cheap: references to immutable strings) and write it from a background thread, so clients keep
-  being served.
+  (strings are shared because they are immutable; hashes, lists and sets are copied element by
+  element) and write it from a background thread, so clients keep being served.
 - **Rewrite hand-over.** While the compacted AOF is written, new writes go to both the old log and
   an in-memory buffer. When the copy is complete, the buffer is appended and the new file atomically
   replaces the old one — no write is lost.
@@ -402,6 +420,82 @@ Version 1 files from MiniKV 0.4–0.6 (strings only, no type byte) are still rea
 existing data. When the AOF is compacted, containers are written as `HSET`/`RPUSH`/`SADD` commands of
 at most 64 elements each, followed by `PEXPIREAT` if the key expires.
 
+## Memory Limit and Eviction
+
+By default MiniKV, like Redis, has no memory limit. `--maxmemory` sets one, and
+`--maxmemory-policy` decides what happens when it is reached:
+
+```bash
+minikv serve --maxmemory 100mb --maxmemory-policy allkeys-lru   # a cache: forget old keys
+minikv serve --maxmemory 1gb                                    # refuse writes at the limit
+```
+
+| Policy            | Evicts                                                    |
+|-------------------|-----------------------------------------------------------|
+| `noeviction`      | Nothing: writes that may grow memory get an `OOM` error (default) |
+| `allkeys-lru`     | The least recently used key                               |
+| `allkeys-lfu`     | The least frequently used key                             |
+| `allkeys-random`  | A random key                                              |
+| `volatile-lru`    | The least recently used key **with an expiry**            |
+| `volatile-lfu`    | The least frequently used key with an expiry              |
+| `volatile-random` | A random key with an expiry                               |
+| `volatile-ttl`    | The key with an expiry that expires soonest               |
+
+### How it works
+
+- **Checked before every command, as in Redis.** If memory is over the limit, keys are evicted
+  until it is not. If nothing can be evicted (`noeviction`, or a `volatile-*` policy with no keys
+  that have an expiry), the commands Redis flags `denyoom` — `SET`, `INCR`/`DECR` and friends,
+  `HSET`, `HINCRBY`, `LPUSH`, `RPUSH`, `SADD` — fail with
+  `OOM command not allowed when used memory > 'maxmemory'.`; reads, deletes, `EXPIRE` and the
+  like keep working. Because the check runs before a command, one write may overshoot the limit.
+- **Approximated LRU and LFU, like Redis.** Instead of keeping all keys ordered, each eviction
+  samples `--maxmemory-samples` random keys (5 by default) into a pool of the 16 best candidates
+  that survives between evictions, and evicts the best one. LFU uses Redis' 8-bit logarithmic
+  counter: new keys start at 5, an access increments it with probability
+  `1 / ((counter - 5) × lfu-log-factor + 1)`, and it decays by one per `lfu-decay-time` minutes
+  without access.
+- **The same accesses as Redis.** A key counts as accessed when a command looks it up (`GET`,
+  `SET`, `HSET`, `EXPIRE`, `LPOP`, ...) but not for `EXISTS`, `TYPE`, `TTL`/`PTTL`,
+  `EXPIRETIME`, `KEYS` or `OBJECT`. A differential test checks this command by command against a
+  real Redis, using `OBJECT FREQ`.
+- **Evictions are logged.** Every evicted key is written to the AOF as `DEL`, so replaying the log
+  gives the same dataset. Loading the AOF or a snapshot never evicts; the first command after
+  start-up enforces the limit.
+
+### What "used memory" means
+
+Pure Python cannot cheaply ask how much memory one key takes, and the process size does not shrink
+when keys are deleted (CPython keeps freed memory for reuse). So MiniKV limits an **estimate of
+the dataset**: for each key, `sys.getsizeof` of the key and value plus a fixed allowance for
+MiniKV's bookkeeping (dict entries, expiry heap, eviction metadata). A hash, list or set is
+measured as its own structure plus its length times the average size of its first 16 elements,
+so every write stays O(1) — the same sampling idea as Redis' `MEMORY USAGE`. A container whose
+first elements are much smaller than the rest is underestimated.
+
+Compared with `tracemalloc` (Python 3.13, Linux, unique values), the estimate came out at 92–100 %
+of the memory actually allocated for the data: 92 % for 50,000 10-byte strings, 98 % for 1,000-byte
+strings, 99–100 % for hashes, lists and sets of 50–100 elements. The process itself uses more (the
+interpreter, client buffers, background copies), so leave headroom.
+
+Sizes are only maintained while a limit is set; without one, keeping them up to date would only
+slow writes down. Tracking access times is always on, so `OBJECT IDLETIME` works without a limit.
+
+Indicative cost, measured on a 2-core cloud VM with Python 3.13 against 0.7.0:
+
+| Measurement                                                            | No limit         | `--maxmemory 1gb` (no evictions) |
+|------------------------------------------------------------------------|------------------|----------------------------------|
+| `Database.execute`, 10,000 keys, best of 7 runs: `SET`                 | +0.2–0.3 µs (≈ 8 %) | +0.7–0.8 µs (≈ 23 %)         |
+| `Database.execute`, same setup: `GET`                                  | +0.0–0.4 µs      | +0.2–0.6 µs                      |
+| `minikv benchmark -n 60000 -c 10 -P 16`, 3 alternating runs: `SET`/`GET` | 3–7 % lower    | about 10 % lower                 |
+
+Run-to-run variation of the network benchmark on that machine was of the same order as these
+differences.
+
+**Differences from Redis:** no `CONFIG SET`, `INFO` or `MEMORY` commands (the limit is set at
+start-up); Redis counts its whole allocator usage, MiniKV only the estimate above; the LFU decay
+clock does not wrap around after 45 days as Redis' 16-bit one does.
+
 ## Using MiniKV as a Library
 
 Embedded:
@@ -417,6 +511,17 @@ try:
     db.execute("EXPIRE", "token", "soon")
 except MiniKVError as exc:
     print(exc)                                      # ERR value is not an integer or out of range
+```
+
+With a memory limit:
+
+```python
+from minikv import Database
+from minikv.storage import EvictionPolicy, MemoryConfig, parse_memory_size
+
+db = Database(memory=MemoryConfig(maxmemory=parse_memory_size("50mb"),
+                                  policy=EvictionPolicy.ALLKEYS_LRU))
+print(db.used_memory, db.evicted_keys)             # estimated bytes, evictions so far
 ```
 
 Network client, with pipelining:
@@ -480,7 +585,7 @@ src/minikv/
 ├── __init__.py          # Public API and version
 ├── __main__.py          # `python -m minikv`
 ├── constants.py         # Default host and port
-├── engine.py            # Database: dispatches commands, runs active expiry
+├── engine.py            # Database: dispatches commands, active expiry, memory limit
 ├── clock.py             # Clock protocol, SystemClock, ManualClock
 ├── client.py            # Blocking RESP client with pipelining
 ├── benchmark.py         # Load generator behind `minikv benchmark`
@@ -494,12 +599,14 @@ src/minikv/
 │   ├── lists.py         # LPUSH, RPUSH, LPOP, RPOP, LRANGE, LINDEX, LLEN
 │   ├── sets.py          # SADD, SREM, SMEMBERS, SINTER, SUNION, SDIFF, ...
 │   ├── expiry.py        # EXPIRE family, TTL family, PERSIST
+│   ├── introspection.py # OBJECT FREQ, OBJECT IDLETIME
 │   ├── server.py        # ECHO, DBSIZE, FLUSHDB, HELLO
 │   └── persistence.py   # SAVE, BGSAVE, BGREWRITEAOF, LASTSAVE
 ├── storage/
 │   ├── base.py          # StorageBackend abstract interface
-│   ├── memory.py        # Thread-safe dict + expiry heap backend
-│   └── values.py        # Value types (str, dict, deque, set) and helpers
+│   ├── memory.py        # Thread-safe dict + expiry heap backend, memory accounting
+│   ├── eviction.py      # MemoryConfig, eviction policies, LFU counter, eviction pool
+│   └── values.py        # Value types (str, dict, deque, set), size estimates
 ├── persistence/
 │   ├── manager.py       # PersistenceManager: load, save, rewrite, automatic duties
 │   ├── snapshot.py      # Checksummed binary snapshot format
@@ -713,8 +820,12 @@ for release history.
 - If a disk write fails after a command was applied in memory, the client never receives a success
   reply (it gets an error, or its connection is closed under group commit), but the in-memory change
   stays; the log and memory can diverge until the next successful rewrite.
-- Background jobs copy the list of keys and values, briefly holding the lock and temporarily using
-  extra memory proportional to the number of keys. Redis avoids this with `fork()` and copy-on-write.
+- Background jobs copy the dataset, briefly holding the lock and temporarily using extra memory
+  proportional to the number of keys and container elements. Redis avoids this with `fork()` and
+  copy-on-write.
+- `maxmemory` limits an *estimate* of the dataset size, not the process size: the Python
+  interpreter, client buffers, background copies and memory the allocator keeps after deletions are
+  not counted (see [Memory Limit and Eviction](#memory-limit-and-eviction)).
 - Snapshots are read fully into memory when loading, and `KEYS` scans the whole keyspace.
 - Python's GIL means background threads share the CPU with the event loop.
 - The group-commit `fsync` runs on the event-loop thread, so all clients pause while it runs, as in

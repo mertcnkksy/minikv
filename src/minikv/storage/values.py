@@ -20,7 +20,9 @@ Arbitrary bytes are stored as ``str`` with ``surrogateescape`` (see
 
 from __future__ import annotations
 
+import sys
 from collections import deque
+from itertools import islice
 from typing import Final
 
 type Value = str | dict[str, str] | deque[str] | set[str]
@@ -86,3 +88,40 @@ def copy_value(value: Value) -> Value:
 def is_empty(value: Value) -> bool:
     """Whether ``value`` is an empty container (an empty string is not empty)."""
     return not isinstance(value, str) and len(value) == 0
+
+
+SIZE_SAMPLES: Final = 16
+"""Container elements measured to estimate the size of a larger container."""
+
+
+def estimate_size(value: Value) -> int:
+    """Estimate the memory used by ``value`` in bytes, in constant time.
+
+    Strings are measured exactly with :func:`sys.getsizeof`. A container is
+    measured as its own structure (``sys.getsizeof`` includes the hash table
+    or deque blocks) plus its length times the average size of its first
+    :data:`SIZE_SAMPLES` elements, the same idea as Redis' ``MEMORY USAGE``
+    sampling. Containers with up to that many elements are measured exactly.
+
+    This is an estimate of the data, not of the process: it ignores
+    allocator overhead and objects shared between values.
+    """
+    if isinstance(value, str):
+        return sys.getsizeof(value)
+    total = sys.getsizeof(value)
+    count = len(value)
+    if count == 0:
+        return total
+    measured = 0
+    sampled = 0
+    if isinstance(value, dict):
+        for field, item in islice(value.items(), SIZE_SAMPLES):
+            measured += sys.getsizeof(field) + sys.getsizeof(item)
+            sampled += 1
+    else:
+        for item in islice(value, SIZE_SAMPLES):
+            measured += sys.getsizeof(item)
+            sampled += 1
+    if sampled == count:
+        return total + measured
+    return total + measured * count // sampled

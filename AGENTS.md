@@ -28,8 +28,8 @@ python benchmarks/run_benchmarks.py --requests 5000
 - **Standard library only** at runtime. `pytest` is the only allowed development dependency.
   Do not add new dependencies without explicit approval from the maintainer.
 - **Python 3.12+.** Modern syntax (`type` aliases, `match`, `X | Y` unions) is welcome.
-- **Scope:** the roadmap is complete. Propose new features or behaviour changes to the
-  maintainer before implementing them. Keep the architecture ready for them instead.
+- **Scope:** follow the roadmap in `README.md` / `PROJECT_STATUS.md`. Propose new features or
+  behaviour changes to the maintainer before implementing them.
 - **Changelog:** every user-visible change gets an entry in `CHANGELOG.md`.
 - **Version** lives in one place: `src/minikv/__init__.py` (`__version__`). `pyproject.toml`
   reads it dynamically.
@@ -86,6 +86,17 @@ python benchmarks/run_benchmarks.py --requests 5000
   the random workload generator) besides its unit tests in `tests/test_data_types.py`.
 - Persisting a new value type requires a new snapshot type code, an AOF rewrite form in
   `persistence/manager.py`, and a round-trip test in `tests/test_persistence_types.py`.
+
+## Memory Limit Rules
+
+- Look a key up the way Redis does: `storage.get()`/`touch()` count as an access (LRU/LFU),
+  `peek()`, `exists()` and `get_expiry()` do not. A command that overwrites without reading
+  first passes `set(..., touch=True)`. `tests/test_maxmemory.py::ACCESS_CASES` and its
+  differential twin check this per command; add new commands there.
+- Mark commands that may grow memory with `CommandSpec(..., denyoom=True)` exactly as Redis
+  flags them (`COMMAND INFO <name>`); `tests/test_registry.py` lists them.
+- The engine enforces the limit; handlers never evict. Evictions reach write listeners as `DEL`.
+- Data loading runs inside `Database.loading()`, which suspends eviction and `OOM` errors.
 
 ## Server and Protocol Rules
 
