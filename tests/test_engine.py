@@ -129,7 +129,24 @@ def test_keys_and_values_are_case_sensitive(db: Database) -> None:
 def test_unknown_command(db: Database) -> None:
     with pytest.raises(UnknownCommandError) as info:
         db.execute("FLY", "to", "moon")
-    assert str(info.value) == "ERR unknown command 'FLY', with args beginning with: 'to' 'moon'"
+    assert str(info.value) == "ERR unknown command 'FLY', with args beginning with: 'to' 'moon' "
+
+
+def test_unknown_command_preview_is_limited_like_redis(db: Database) -> None:
+    with pytest.raises(UnknownCommandError) as info:
+        db.execute("FLY")
+    assert str(info.value) == "ERR unknown command 'FLY', with args beginning with: "
+    # Arguments are added while the preview is shorter than 128 characters; the last one
+    # is cut to fit, and the name is cut at 128 characters.
+    with pytest.raises(UnknownCommandError) as info:
+        db.execute("N" * 200, "x" * 50, "y" * 50, "z" * 50, "w")
+    preview = f"'{'x' * 50}' '{'y' * 50}' '{'z' * 22}' "
+    assert info.value.message == (
+        f"unknown command '{'N' * 128}', with args beginning with: {preview}"
+    )
+    with pytest.raises(UnknownCommandError) as info:
+        db.execute("FLY", *[f"a{i}" for i in range(40)])
+    assert info.value.message.endswith("'a21' 'a22' ")  # checked against Redis 7.0
 
 
 def test_empty_command(db: Database) -> None:

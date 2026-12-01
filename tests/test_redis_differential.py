@@ -147,6 +147,8 @@ GENERIC = [
     ["KEYS", "*"], ["DEL", "h", "l"], ["EXISTS", "h", "s", "k"], ["EXPIRE", "s", "100"],
     ["TTL", "s"], ["PERSIST", "s"], ["SET", "s", "now a string"], ["TYPE", "s"],
     ["SADD", "s", "x"], ["DBSIZE"],
+    ["NOSUCH"], ["nosuch", "a", "bb"], ["NOSUCH", *[f"arg{i}" for i in range(10)]],
+    ["NOSUCH", "x" * 50, "y" * 50, "z" * 50, "w"], ["N" * 200, "a"],
 ]
 
 

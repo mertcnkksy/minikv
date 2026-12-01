@@ -20,6 +20,11 @@ structural changes (new layers, interfaces and data flows).
 - CHANGELOG: release dates, an Architecture section per release, version comparison links,
   and the post-0.6.0 fixes folded into the 0.7.0 entry they were released with.
 
+### Fixed
+
+- The unknown-command error now matches Redis exactly: every argument is followed by a space
+  and the argument preview is limited to 128 characters instead of five arguments.
+
 ## [0.7.0] - 2026-12-01
 
 _Hash, List and Set Data Types._

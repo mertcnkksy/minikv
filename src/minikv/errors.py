@@ -40,9 +40,14 @@ class UnknownCommandError(CommandError):
     """Raised when a command name is not registered."""
 
     def __init__(self, name: str, args: Sequence[str] = ()) -> None:
-        preview = " ".join(f"'{arg}'" for arg in args[:5])
-        message = f"unknown command '{name}', with args beginning with: {preview}".rstrip()
-        super().__init__(message)
+        # Same text as Redis: each argument is quoted and followed by a space, and
+        # arguments are added while the preview is shorter than 128 characters.
+        preview = ""
+        for arg in args:
+            if len(preview) >= 128:
+                break
+            preview += f"'{arg[: 128 - len(preview)]}' "
+        super().__init__(f"unknown command '{name[:128]}', with args beginning with: {preview}")
         self.name = name
 
 

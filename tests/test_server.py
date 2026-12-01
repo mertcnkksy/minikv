@@ -70,7 +70,7 @@ def test_command_errors_keep_connection_open(server: ServerThread) -> None:
     with connect(server.port) as sock:
         sock.sendall(encode_command(["NOPE"]) + encode_command(["GET"]) + b"PING\r\n")
         expected = (
-            b"-ERR unknown command 'NOPE', with args beginning with:\r\n"
+            b"-ERR unknown command 'NOPE', with args beginning with: \r\n"
             b"-ERR wrong number of arguments for 'get' command\r\n"
             b"+PONG\r\n"
         )
