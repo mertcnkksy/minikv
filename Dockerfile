@@ -3,7 +3,16 @@
 # MiniKV container image.
 #
 #   docker build -t minikv .
-#   docker run -d --name minikv -p 6380:6380 -v minikv-data:/data minikv
+#   docker run -d --name minikv -p 127.0.0.1:6380:6380 -v minikv-data:/data \
+#       -e MINIKV_PASSWORD_FILE=/run/secrets/minikv_password \
+#       -v "$PWD/minikv_password.txt:/run/secrets/minikv_password:ro" minikv
+#
+# Protected mode is on: without a password the server accepts only clients from
+# the container's own loopback interface (the health check), so a password is
+# needed to reach it through a published port. Pass it with MINIKV_PASSWORD_FILE
+# (or MINIKV_PASSWORD) rather than --requirepass, so the health check can use it
+# too. TLS: MINIKV_TLS=yes, MINIKV_TLS_CERT_FILE, MINIKV_TLS_KEY_FILE and, for the
+# health check, MINIKV_TLS_CA_FILE (see the README).
 #
 # Arguments after the image name replace the default server options, e.g.
 #   docker run minikv --appendonly --appendfsync always
@@ -57,7 +66,8 @@ WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 6380
 
-# The server's own client is the health probe: no extra tools needed.
+# The server's own client is the health probe: no extra tools needed. It connects
+# over loopback and reads the same MINIKV_PASSWORD*/MINIKV_TLS* variables as the server.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
     CMD ["minikv", "connect", "--no-banner", "PING"]
 
