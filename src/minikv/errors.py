@@ -118,6 +118,27 @@ class UnsupportedProtocolError(CommandError):
         super().__init__("unsupported protocol version")
 
 
+class NoAuthError(CommandError):
+    """Raised when a connection that has not authenticated runs a command that needs it."""
+
+    prefix = "NOAUTH"
+
+    def __init__(self, message: str = "Authentication required.") -> None:
+        super().__init__(message)
+
+
+class WrongPassError(CommandError):
+    """Raised when ``AUTH`` or ``HELLO ... AUTH`` is given wrong credentials.
+
+    The message never names the user or echoes the password.
+    """
+
+    prefix = "WRONGPASS"
+
+    def __init__(self) -> None:
+        super().__init__("invalid username-password pair or user is disabled.")
+
+
 class PersistenceError(MiniKVError):
     """Raised when data cannot be saved to or loaded from disk."""
 

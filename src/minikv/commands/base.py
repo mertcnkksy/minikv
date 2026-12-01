@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from minikv.auth import Secret
 from minikv.clock import Clock
 from collections import deque
 
@@ -36,6 +37,29 @@ class PersistenceControl(Protocol):
         ...
 
 
+@dataclass(slots=True, eq=False)
+class Session:
+    """Per-connection state that commands may read or change.
+
+    The server keeps one session per client connection and passes it to
+    :meth:`~minikv.Database.execute`. The embedded API passes none: it has no
+    network connection to authenticate.
+
+    Attributes:
+        password: The server's password (``requirepass``), or ``None``.
+        authenticated: Whether the connection may run commands that need
+            authentication; true from the start when there is no password.
+        name: Client name set with ``HELLO ... SETNAME`` (not used otherwise).
+    """
+
+    password: Secret | None = field(default=None, repr=False)
+    authenticated: bool = field(init=False)
+    name: str | None = None
+
+    def __post_init__(self) -> None:
+        self.authenticated = self.password is None
+
+
 @dataclass(slots=True)
 class CommandContext:
     """Runtime resources available to command handlers.
@@ -50,12 +74,15 @@ class CommandContext:
         loading: Whether commands are being replayed from disk. Like Redis, a
             replayed command never deletes a key because an expiry time it
             sets is already in the past; the key expires after loading.
+        session: The calling connection's :class:`Session` while a command
+            runs, or ``None`` for the embedded API.
     """
 
     storage: StorageBackend
     clock: Clock
     persistence: PersistenceControl | None = None
     loading: bool = False
+    session: Session | None = None
     _propagate: list[list[str]] | None = field(default=None, repr=False)
 
     def now_ms(self) -> int:
@@ -140,6 +167,8 @@ class CommandSpec:
         denyoom: Whether the command may grow memory and is therefore refused
             with an ``OOM`` error when the memory limit is exceeded and nothing
             can be evicted (Redis' ``denyoom`` command flag).
+        no_auth: Whether a connection may run the command before it has
+            authenticated (Redis' ``no-auth`` flag: ``AUTH`` and ``HELLO``).
     """
 
     name: str
@@ -148,6 +177,7 @@ class CommandSpec:
     summary: str
     usage: str
     denyoom: bool = False
+    no_auth: bool = False
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
