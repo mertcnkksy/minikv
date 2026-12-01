@@ -36,6 +36,9 @@ core with clean module boundaries, full type hints, and a thorough test suite.
 - **Three ways to use it:** embedded shell, network server + client shell, or as a Python library
 - **Crash safety:** atomic file replacement, CRC-32 checksums, and automatic repair of an AOF
   whose last command was cut off by a crash
+- **Access control for a learning project:** password authentication (`AUTH`, `HELLO ... AUTH`)
+  with constant-time comparison, Redis-style protected mode (no password → loopback clients
+  only), and TLS 1.2+ with the standard `ssl` module (unreleased; planned for 0.9.0)
 - **Graceful shutdown** on `SIGINT`/`SIGTERM`, connection limits, and protocol-level safety limits
 - **Deterministic time** via an injectable clock, making expiry fully testable without `sleep`
 - **Ready to ship:** multi-stage Docker image (non-root, health check, graceful `docker stop`),
@@ -63,25 +66,40 @@ pip install -e ".[dev]"
 
 ```bash
 docker build -t minikv .
-docker run -d --name minikv -p 6380:6380 -v minikv-data:/data minikv
+python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
+chmod 644 minikv_password.txt                  # readable by the container's minikv user
+docker run -d --name minikv -p 127.0.0.1:6380:6380 -v minikv-data:/data \
+    -e MINIKV_PASSWORD_FILE=/run/secrets/minikv_password \
+    -v "$PWD/minikv_password.txt:/run/secrets/minikv_password:ro" minikv
+MINIKV_PASSWORD_FILE=minikv_password.txt minikv connect   # from the host
 docker exec -it minikv minikv connect          # interactive shell inside the container
 docker stop minikv                             # graceful: AOF fsynced, final snapshot written
 ```
 
-Or with Docker Compose:
+The container listens on all of its interfaces, but **protected mode** stays on: without a
+password it answers only clients on its own loopback interface (such as the health check), and
+a client coming through a published port gets a `DENIED` error. That is why the example sets a
+password; see [Security](#security). `-p 127.0.0.1:6380:6380` publishes the port only on the
+host's loopback interface. Publish it on other addresses only with a password and TLS.
+
+Or with Docker Compose, which does the same (port on `127.0.0.1`, password from the Compose
+secret `minikv_password.txt`, which `.gitignore` keeps out of Git):
 
 ```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
+chmod 644 minikv_password.txt
 docker compose up -d
 docker compose down          # data stays in the minikv-data volume
 ```
 
 The image runs as an unprivileged `minikv` user, stores data in the `/data` volume, enables the
-append-only file by default, and reports its health with `minikv connect PING`. Arguments after
-the image name replace the default server options:
+append-only file by default, and reports its health with `minikv connect PING`, which reads the
+same `MINIKV_PASSWORD*` and `MINIKV_TLS*` variables as the server. Arguments after the image name
+replace the default server options:
 
 ```bash
-docker run -d -p 6380:6380 -v minikv-data:/data minikv --appendonly --appendfsync always
-docker run -d -p 6380:6380 minikv --save ""     # purely in memory
+docker run -d -p 127.0.0.1:6380:6380 -e MINIKV_PASSWORD_FILE=... minikv --appendfsync always
+docker run -d minikv --save ""     # purely in memory, reachable only with docker exec
 ```
 
 Tagged releases are published to the GitHub Container Registry by CI:
@@ -205,8 +223,19 @@ minikv
 | `--lfu-log-factor`   | `10`                       | How slowly LFU counters grow                        |
 | `--lfu-decay-time`   | `1`                        | Minutes per LFU counter decrement; `0` disables decay |
 
-`connect` options: `--host`, `-p/--port`, `--no-banner`.
-`benchmark` options: see [Performance](#performance).
+| `--requirepass-file FILE` | none                  | Require clients to authenticate with the password in `FILE` (its only line) |
+| `--requirepass PASSWORD` | none                   | The same, on the command line (visible in the process list; prefer the file) |
+| `--protected-mode`   | `yes`                      | `yes`: without a password, only loopback clients are accepted |
+| `--tls`              | off                        | Accept only TLS connections (TLS 1.2 or later)      |
+| `--tls-cert-file`, `--tls-key-file` | none        | PEM certificate chain and unencrypted private key for `--tls` |
+
+`connect` options: `--host`, `-p/--port`, `--no-banner`, and the client security options
+`--askpass`, `--password-file FILE`, `--tls`, `--tls-ca-file FILE`, `--tls-server-name NAME`.
+`benchmark` takes the same security options; see [Performance](#performance).
+Environment variables (one password source only; see [Security](#security)): `MINIKV_PASSWORD`,
+`MINIKV_PASSWORD_FILE`, `MINIKV_TLS=yes`, `MINIKV_TLS_CERT_FILE`, `MINIKV_TLS_KEY_FILE` (server),
+`MINIKV_TLS_CA_FILE`, `MINIKV_TLS_SERVER_NAME` (clients). Options are not abbreviated: a mistyped
+option is an error rather than a guess.
 
 ## Commands
 
@@ -307,7 +336,8 @@ without expiry counts as infinite). A zero or negative `EXPIRE` deletes the key.
 | `ECHO message`          | Return the message                                       | The message       |
 | `DBSIZE`                | Number of live keys                                      | Integer           |
 | `FLUSHDB [ASYNC\|SYNC]`  | Delete every key                                         | `OK`              |
-| `HELLO [protover]`      | Protocol handshake; only version `2` is supported        | Server info, or `NOPROTO` error |
+| `HELLO [protover [AUTH username password] [SETNAME name]]` | Protocol handshake, optionally authenticating; only version `2` is supported | Server info, or `NOPROTO` error |
+| `AUTH [username] password` | Authenticate the connection (username: `default`)     | `OK`, or `WRONGPASS` error |
 | `QUIT`                  | Close the connection                                     | `OK`              |
 
 ### Persistence
@@ -565,6 +595,97 @@ differences.
 start-up); Redis counts its whole allocator usage, MiniKV only the estimate above; the LFU decay
 clock does not wrap around after 45 days as Redis' 16-bit one does.
 
+## Security
+
+MiniKV implements the access control of a single-user Redis — a password, protected mode and TLS
+— so that it can be run more safely outside a single machine. It is a learning project: these
+features have tests (including differential tests against Redis), but **no security audit**, and
+MiniKV is not meant to guard production data.
+
+### Authentication
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
+minikv serve --requirepass-file minikv_password.txt
+MINIKV_PASSWORD_FILE=minikv_password.txt minikv connect
+minikv connect --askpass                     # prompts without echoing
+redis-cli -p 6380 --askpass                  # or REDISCLI_AUTH=... redis-cli -p 6380
+```
+
+- Like Redis' `requirepass`: one password for the `default` user. A new connection can run only
+  `AUTH`, `HELLO` (with `AUTH`) and `QUIT`; everything else gets
+  `NOAUTH Authentication required.`, with no side effects. Unknown commands and wrong argument
+  counts are reported first, as in Redis.
+- `AUTH password`, `AUTH default password` and `HELLO 2 AUTH default password` authenticate the
+  connection; a wrong pair gets `WRONGPASS invalid username-password pair or user is disabled.`
+  A failed `AUTH` on an already authenticated connection leaves it authenticated (as in Redis).
+  Authentication belongs to one connection; reconnecting means authenticating again.
+- Without a password, `AUTH default <anything>` succeeds and `AUTH <password>` gets Redis' error
+  `AUTH <password> called without any password configured for the default user...`.
+- Passwords are compared in constant time (`hmac.compare_digest`). They are never written to the
+  append-only file or snapshots (`AUTH` is not a write), never logged, never included in error
+  messages or `repr()`, and the interactive shell keeps `AUTH` lines out of its history.
+- **Password sources, exactly one:** `--requirepass-file FILE`, `MINIKV_PASSWORD_FILE`,
+  `MINIKV_PASSWORD`, or `--requirepass PASSWORD`. Giving two is an error, so a forgotten variable
+  can never silently replace the password you meant; an empty password is also an error. A password
+  file holds one line (a final newline is ignored). Prefer the file: options are visible to other
+  local users in the process list, and the server logs a warning when `--requirepass` is used.
+  The clients (`connect`, `benchmark`) read the password from `--password-file`, `--askpass`,
+  `MINIKV_PASSWORD_FILE` or `MINIKV_PASSWORD`; they deliberately have no option that takes the
+  password itself.
+- `MiniKVClient(password=..., username=...)` authenticates every new connection before sending
+  anything else. If authentication fails it raises `AuthenticationError`, closes the connection and
+  sends no command; a failed write is never resent automatically.
+- The embedded `Database` has no notion of connections and is unaffected.
+
+### Protected mode
+
+With `--protected-mode yes` (the default) and **no password**, the server accepts clients only
+from the loopback interface (`127.0.0.0/8`, `::1`, and IPv4-mapped `::ffff:127.0.0.1`), judged by
+the socket's real peer address. Any other client gets one `-DENIED ...` error and is disconnected,
+even if `--host 0.0.0.0` was given explicitly, as Redis does. Set a password to accept remote
+clients — they must then authenticate — or, only on a network you trust,
+`--protected-mode no`; the server logs a warning when it accepts remote clients without a
+password. The default bind address stays `127.0.0.1`.
+
+### TLS
+
+```bash
+minikv serve --tls --tls-cert-file server.pem --tls-key-file server.key \
+    --requirepass-file minikv_password.txt
+MINIKV_PASSWORD_FILE=minikv_password.txt minikv connect --tls --tls-ca-file ca.pem
+redis-cli -p 6380 --tls --cacert ca.pem --askpass
+```
+
+- Built on the standard `ssl` module and asyncio's TLS support: TLS 1.2 minimum, TLS 1.3 when the
+  platform offers it, the platform's default cipher configuration.
+- A TLS listener speaks only TLS; plaintext clients fail the handshake and are disconnected. A
+  handshake that does not finish within 10 seconds is aborted.
+- The server refuses to start, before loading any data, if the certificate or key is missing,
+  unreadable, mismatched or encrypted (encrypted keys are not supported).
+- Clients verify the certificate chain and the host name by default (`--tls-ca-file` for a private
+  CA, `--tls-server-name` when connecting by another name); a failed verification is an error,
+  never a fallback to plaintext.
+- TLS and passwords combine; with TLS, the password does not cross the network in clear text.
+- Not supported: client certificates (mutual TLS), certificate reloading, choosing ciphers.
+- The certificates in `tests/tls/` are **test-only**: their private keys are public. Never use
+  them outside the test suite.
+
+The Docker health check connects to `127.0.0.1`; with your own certificate, either include
+`127.0.0.1` in its subject alternative names or set `MINIKV_TLS_SERVER_NAME` to a name it has.
+
+### Differences from Redis
+
+- No ACL: one `default` user, no `ACL` command, no `CONFIG SET requirepass`, no password rotation
+  without a restart.
+- The `DENIED` message has MiniKV's own wording (it names MiniKV's options instead of Redis'
+  `CONFIG SET`); the outcome — one error, then the connection closes — is the same.
+- `HELLO` without authentication returns Redis 8's text for the `NOAUTH` error
+  (`...the HELLO <proto> AUTH <user> <pass> option...`); Redis 7.0 omits `<proto>`. `HELLO 3`
+  still returns `NOPROTO`, since MiniKV speaks only RESP2.
+- TLS uses a separate option set (`--tls` on the same port) rather than Redis' `tls-port`; there
+  is no plaintext and TLS listener side by side.
+
 ## Using MiniKV as a Library
 
 Embedded:
@@ -603,6 +724,10 @@ with MiniKVClient(port=6380) as client:
     print(client.execute("GET", "greeting"))       # hello
     print(client.pipeline([["SET", "a", "1"], ["GET", "a"], ["BOGUS"]]))
     # [SimpleString(value='OK'), '1', ReplyError("unknown command 'BOGUS', ...")]
+
+# With a password and TLS (the certificate and host name are verified):
+with MiniKVClient(port=6380, password="...", tls=True, tls_ca_file="ca.pem") as client:
+    print(client.execute("PING"))                  # PONG
 ```
 
 Server inside your own asyncio application:
@@ -656,7 +781,9 @@ src/minikv/
 ├── constants.py         # Default host and port
 ├── engine.py            # Database: dispatches commands, active expiry, memory limit
 ├── clock.py             # Clock protocol, SystemClock, ManualClock
-├── client.py            # Blocking RESP client with pipelining
+├── client.py            # Blocking RESP client with pipelining, AUTH and TLS
+├── auth.py              # Secret, credential checks, password sources
+├── tls.py               # TLSConfig, server and client SSL contexts
 ├── benchmark.py         # Load generator behind `minikv benchmark`
 ├── errors.py            # Exception hierarchy (MiniKVError and subclasses)
 ├── responses.py         # Wire-format-agnostic reply types
@@ -669,7 +796,7 @@ src/minikv/
 │   ├── sets.py          # SADD, SREM, SMEMBERS, SINTER, SUNION, SDIFF, ...
 │   ├── expiry.py        # EXPIRE family, TTL family, PERSIST
 │   ├── introspection.py # OBJECT FREQ, OBJECT IDLETIME
-│   ├── server.py        # ECHO, DBSIZE, FLUSHDB, HELLO
+│   ├── server.py        # ECHO, DBSIZE, FLUSHDB, HELLO, AUTH
 │   └── persistence.py   # SAVE, BGSAVE, BGREWRITEAOF, LASTSAVE
 ├── storage/
 │   ├── base.py          # StorageBackend abstract interface
@@ -686,8 +813,8 @@ src/minikv/
 │   ├── parser.py        # Inline command tokenizer
 │   └── resp.py          # RESP2 encoder, request parser, reply parser
 ├── server/
-│   ├── server.py        # MiniKVServer, ServerConfig, run_server
-│   ├── connection.py    # Per-client read/execute/write loop
+│   ├── server.py        # MiniKVServer, ServerConfig, protected mode, TLS listener
+│   ├── connection.py    # Per-client read/execute/write loop and session
 │   ├── group_commit.py  # One shared AOF commit per event-loop pass
 │   └── shutdown.py      # Cross-platform graceful shutdown signals
 ├── cli/
@@ -709,6 +836,9 @@ socket ◀─ encode_response ◀───────┴─── Response ◀�
 ```
 
 The embedded shell uses the same `Database.execute` path; only parsing and rendering differ.
+Each network connection passes its `Session` (authenticated or not) to `Database.execute`, which
+refuses commands other than `AUTH`, `HELLO` and `QUIT` with `NOAUTH` before taking the lock;
+the embedded path passes no session and is never asked to authenticate.
 
 ### Server design
 
@@ -839,6 +969,24 @@ python benchmarks/run_benchmarks.py --requests 20000 --pipelines 1,16 --output r
 
 CI runs this comparison on every push and attaches the table to the workflow summary.
 
+**Cost of authentication and TLS.** Medians of 7 alternating rounds of `redis-benchmark`
+(50,000 requests, 20 clients, persistence off) against MiniKV 0.8.0 and the 0.9.0 development
+code, on one 2-vCPU Linux container with CPython 3.12; p99 in milliseconds in brackets:
+
+| Server                | SET, no pipeline  | GET, no pipeline  | SET, pipeline 16 | GET, pipeline 16  |
+|-----------------------|------------------:|------------------:|-----------------:|------------------:|
+| 0.8.0                 | 21,300 (1.8)      | 24,900 (1.6)      | 83,800 (5.9)     | 106,800 (4.1)     |
+| 0.9.0, no password    | 22,600 (1.8)      | 23,800 (1.5)      | 80,800 (6.8)     | 104,800 (4.1)     |
+| 0.9.0, password       | 21,700 (2.0)      | 23,300 (1.3)      | 82,000 (7.1)     | 100,600 (4.4)     |
+| 0.9.0, TLS            | 17,400 (3.1)      | 19,200 (2.3)      | 67,900 (8.1)     | 91,400 (6.6)      |
+| 0.9.0, TLS + password | 19,000 (2.5)      | 19,300 (1.9)      | 76,300 (8.2)     | 94,200 (4.9)      |
+
+Single runs of the same configuration varied by up to ±25 % (for example 0.8.0 SET with a
+pipeline of 16: 66,600–105,300 req/s), so differences of a few percent are noise. Within that
+noise, 0.9.0 without a password is as fast as 0.8.0 and a password costs nothing measurable (it
+is compared once per connection, then each command checks a flag); TLS costs roughly 10–20 % of
+the throughput and raises tail latency. `minikv benchmark` (10 clients, 9 rounds) showed the same picture.
+
 ## Development
 
 ```bash
@@ -853,6 +1001,7 @@ pytest tests/test_server.py -v           # one module
 | `.github/workflows/ci.yml`     | CI: tests on Linux/macOS/Windows × Python 3.12/3.13, Redis compatibility, Docker smoke test, benchmarks, image publishing on tags |
 | `scripts/docker_smoke_test.sh` | Builds nothing; tests an image end to end (`bash scripts/docker_smoke_test.sh minikv`) |
 | `benchmarks/run_benchmarks.py` | Compares persistence modes                                     |
+| `tests/tls/`                   | **Test-only** certificates and keys (public; see its README)   |
 | `Dockerfile`, `docker-compose.yml` | Container image and local deployment                        |
 
 The suite includes real-socket integration tests, end-to-end tests that start real server
@@ -884,7 +1033,7 @@ for release history.
 | 6     | 0.6.0   | ✅ Group commit for the append-only file                        |
 | 7     | 0.7.0   | ✅ Hash, List and Set data types, differential tests vs. Redis  |
 | 8     | 0.8.0   | ✅ Memory limit (`maxmemory`) with LRU/LFU eviction; AOF v2     |
-| 9     | 0.9.0   | Authentication, protected mode and TLS                         |
+| 9     | 0.9.0   | 🚧 Authentication, protected mode and TLS (on `main`, unreleased) |
 | 10    | 1.0.0   | Stable API, performance report against Redis, full documentation |
 
 ## Known Limitations
@@ -910,6 +1059,9 @@ for release history.
 - Append-only files of MiniKV 0.7.0 and earlier cannot always be restored exactly (see
   [Upgrading from 0.7.0](#upgrading-from-070)).
 - Python's GIL means background threads share the CPU with the event loop.
+- Security: a single password, no ACL, no rate limiting of `AUTH` attempts (use a long random
+  password), no client certificates; the password is held in memory as a normal Python string.
+  The security features have not been audited.
 - The group-commit `fsync` runs on the event-loop thread, so all clients pause while it runs, as in
   Redis. With a very slow disk, `everysec` remains the better trade-off.
 

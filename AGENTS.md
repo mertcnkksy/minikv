@@ -47,6 +47,7 @@ python benchmarks/run_benchmarks.py --requests 5000
 | Protocol    | `protocol/`             | Tokenise inline input; encode/decode RESP2              | Touch sockets or execute commands |
 | Server      | `server/`               | Accept clients, run the read/execute/write loop          | Contain command logic or block the event loop |
 | Client      | `client.py`             | Send commands, decode replies                           | Retry non-idempotent commands |
+| Security    | `auth.py`, `tls.py`     | Password values and sources; SSL contexts               | Log, print or persist a password |
 | CLI         | `cli/`                  | Read lines, render responses and errors                 | Contain command logic |
 
 - Handlers return values from `responses.py` (`SimpleString`, `str`, `int`, `None`, `list`), never
@@ -120,6 +121,28 @@ python benchmarks/run_benchmarks.py --requests 5000
 - Keep error messages identical to Redis wherever Redis has an equivalent; clients depend on them.
 - Server tests use the `server` / `server_factory` fixtures (ephemeral ports) and helpers in
   `tests/helpers.py`. Never hard-code ports in tests; use `free_port()` when one is needed.
+
+## Security Rules
+
+- Passwords are `minikv.auth.Secret` values everywhere outside the moment of comparison. Never
+  log, print, persist, put into an error message or `repr` a password; use `field(repr=False)`
+  for dataclass fields that hold one. `AUTH` and `HELLO` are not writes, so they never reach the
+  AOF; keep it that way.
+- Compare credentials only through `check_credentials()` (`hmac.compare_digest`).
+- Authentication is per connection: `ClientConnection` owns a `Session` and passes it to
+  `Database.execute`, which raises `NoAuthError` after the arity check and before taking the
+  lock. Commands that must work unauthenticated set `CommandSpec(..., no_auth=True)` (only
+  `AUTH` and `HELLO`, as in Redis; `QUIT` is handled by the connection). The embedded path passes
+  no session.
+- Protected mode is decided on the socket's real peer address (`is_loopback_address`), never on
+  anything the client sends.
+- TLS: only `ssl` from the standard library; minimum TLS 1.2; clients verify certificate and host
+  name by default and never fall back to plaintext. A bad certificate or key stops the server
+  before data is loaded.
+- Password sources (`resolve_password`): exactly one source; conflicts and empty values are
+  errors. Clients have no option that takes a password on the command line.
+- Tests use obviously fake passwords (`test-only-...`) and the test-only certificates in
+  `tests/tls/`. Never commit a real key or password.
 
 ## Cross-Platform Rules (Linux, macOS, Windows)
 

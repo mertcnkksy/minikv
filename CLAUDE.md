@@ -73,14 +73,16 @@ src/minikv/
 ├── constants.py       # DEFAULT_HOST 127.0.0.1, DEFAULT_PORT 6380 (not 6379, to run next to Redis)
 ├── engine.py          # Database: dispatch, lock, write listeners, active expiry, maxmemory
 ├── clock.py           # Clock protocol, SystemClock, ManualClock (only place reading time)
-├── client.py          # blocking RESP client with pipeline()
+├── client.py          # blocking RESP client with pipeline(), AUTH and TLS
+├── auth.py            # Secret, check_credentials, resolve_password (password sources)
+├── tls.py             # TLSConfig, server/client SSL contexts (stdlib ssl)
 ├── benchmark.py       # load generator behind `minikv benchmark`
 ├── errors.py          # MiniKVError hierarchy (Redis wording)
 ├── responses.py       # SimpleString, str, int, None, list — never formatted text
 ├── commands/          # base.py (CommandSpec, CommandContext, get_* helpers), registry.py,
 │                      # builtin.py, hashes.py, lists.py, sets.py, expiry.py, server.py,
 │                      # persistence.py, introspection.py (OBJECT); __init__.py builds
-│                      # BUILTIN_COMMANDS (54 commands)
+│                      # BUILTIN_COMMANDS (55 commands)
 ├── storage/           # base.py (StorageBackend), memory.py (dict + expiry heap + eviction
 │                      # metadata), eviction.py (MemoryConfig, policies, LFU, pool),
 │                      # values.py (Value = str | dict | deque | set, size estimates)
@@ -185,6 +187,10 @@ embedded shell uses the same `Database.execute` path.
   (`--aof-legacy-replay strict`), backed up and converted; replies wait for group commit; AOF
   rewrite emits containers in batches of 64 elements plus `PEXPIREAT`.
 - Default port 6380 so MiniKV can run beside a real Redis.
+- Security (developed for 0.9.0): one `requirepass`-style password, no ACL; passwords are
+  `Secret` values and never logged or persisted; exactly one password source; protected mode
+  on by default (no password → loopback clients only); TLS via stdlib `ssl`, TLS 1.2+, clients
+  verify by default; `tests/tls/` keys are test-only. Rules in AGENTS.md, "Security Rules".
 
 ## Environment notes for Claude sessions
 

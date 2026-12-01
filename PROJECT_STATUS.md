@@ -6,8 +6,9 @@ history, test runs and GitHub Actions logs on the date shown; re-check anything 
 changed since.
 
 **Last updated:** 2026-12-02 (v0.8.0 released: tag `v0.8.0` on `6885a20`, PR, `main` and tag CI
-green, GHCR images published. v0.9.0 — authentication, protected mode and TLS — in progress
-on branch `feat/v0.9.0-security`.)
+green, GHCR images published. v0.9.0 — authentication, protected mode and TLS — implemented on
+branch `feat/v0.9.0-security` and proposed to `main` by pull request; version still 0.8.0, no
+tag. Check the PR's state and CI on GitHub before continuing.)
 
 ## Snapshot
 
@@ -21,8 +22,8 @@ on branch `feat/v0.9.0-security`.)
 | Earlier CI | `143e30c` ✅ run 46546673749; `73b5815` run 46674794527 (macOS / Python 3.13 never got a runner in 5 attempts; fixed by the single macOS job) |
 | CI on tag `v0.7.0` | ✅ run 46538725463 — all jobs green, including **Publish** |
 | Docker image | `ghcr.io/mertcnkksy/minikv:0.8.0`, `:0.8`, `:latest` (published by tag run 46746461763) |
-| Commands | 54 (`OBJECT` added in v0.8.0) |
-| Tests | **946** passing locally (incl. 78 differential vs. Redis 7.0.15); CI: 82 compatibility tests vs. Redis 8.0.5 |
+| Commands | 54 in v0.8.0; **55** on `feat/v0.9.0-security` (`AUTH`) |
+| Tests | v0.8.0: **946** passing locally (incl. 78 differential vs. Redis 7.0.15); CI: 82 compatibility tests vs. Redis 8.0.5. `feat/v0.9.0-security`: **1,118 passed, 1 skipped** locally (skip: IPv6 loopback absent in the sandbox) |
 | Release state | v0.8.0 released 2026-12-02 (CHANGELOG date 2026-12-01: the release commit's date) |
 
 ## Completed milestones
@@ -243,6 +244,9 @@ maintainer must verify the repository and stop on the first failure.
 
 ## Known bugs, risks and technical debt
 
+- **Security limits (v0.9.0 work):** no rate limiting of `AUTH` attempts (brute force is bounded
+  only by round trips; use a long random password), one password and no rotation without a
+  restart, the password is an ordinary Python `str` in memory, no client certificates. Not audited.
 - **AOF replay resurrects expired keys — fixed in v0.8.0 (`73b5815`)** (see
   *AOF expiry fix*). Pre-existing since 0.4.0, reproduced on `v0.7.0`: commands that keep a key's
   TTL (`INCR`, `SET ... KEEPTTL`, container writes) were replayed against the current clock, so
@@ -293,9 +297,12 @@ maintainer must verify the repository and stop on the first failure.
 
 ## Unfinished work
 
-1. **v0.9.0 — authentication, protected mode, TLS:** in progress on `feat/v0.9.0-security`
-   (maintainer's task of 2026-12-02; branch, commits, push, PR, CI, merge approved for this task;
-   tag and release not approved).
+1. **v0.9.0 — authentication, protected mode, TLS:** implemented on `feat/v0.9.0-security` and
+   opened as a pull request to `main` (maintainer's task of 2026-12-02; branch, commits, push, PR,
+   CI, merge approved for this task; **version bump, release commit, tag and release not
+   approved** — they wait for the maintainer's release decision). Before the release: run the
+   release checklist in `CLAUDE.md` (version 0.9.0 in `__init__.py`, Dockerfile, Compose,
+   CHANGELOG heading, README status).
 2. CI benchmark numbers are single runs on shared runners; the same code measured 1.5–2× apart
    between runs on 2026-12-01 (e.g. memory SET P1 24,027 vs 13,604 req/s). Compare versions only
    with repeated runs on one machine.
@@ -310,6 +317,33 @@ Scope agreed with the maintainer on 2026-12-02: `requirepass`-style authenticati
 `connect` / `benchmark` / Docker integration. No ACL, multiple users, mTLS or certificate
 management.
 
+**State (2026-12-02):** implemented on `feat/v0.9.0-security` (commits `43f2a65` auth in the
+command layer, `f585fdd` TLS config + test-only certs, `4384159` server: sessions, protected
+mode, TLS listener, `909c74c` client/CLI, `3a7da21` tests, `74bebd9` Docker, then docs). Details
+in the CHANGELOG `[Unreleased]` section and the README "Security" section.
+
+- **Redis semantics measured** against Redis 7.0.15 locally (differential tests) and Redis 8.0.5
+  in CI: unknown command and arity errors come before `NOAUTH`; a failed `AUTH` keeps an
+  authenticated connection authenticated; usernames are case-sensitive; without a password
+  `AUTH default x` is `OK`. **Version difference:** `HELLO` without authentication returns
+  `...the HELLO <proto> AUTH <user> <pass> option...` in Redis 8 and `...the HELLO AUTH <user>
+  <pass> option...` in Redis 7.0; MiniKV uses the Redis 8 text and the differential test accepts
+  the 7.0 text only from a Redis 7 server.
+- **Deviations (documented in the README):** own `DENIED` wording; no ACL / `CONFIG SET`; TLS on
+  the same `--port` instead of `tls-port`; `HELLO 3` still `NOPROTO`.
+- **Behaviour changes:** subcommand options are no longer abbreviated (`--password X` used to
+  become `--password-file X`); `HELLO 2 AUTH` gives Redis' exact HELLO syntax error; Compose
+  binds `127.0.0.1` and needs `minikv_password.txt`; a plain `docker run -p 6380:6380` without a
+  password now answers host clients with `DENIED` (protected mode).
+- **Bug found and fixed during the work:** server shutdown hung with idle TLS clients (asyncio
+  waits for the peer's `close_notify`); connection close is now bounded (2 s, then abort).
+- **Performance** (same 2-vCPU sandbox, CPython 3.12, 7 alternating `redis-benchmark` rounds and
+  9 `minikv benchmark` rounds; table in the README): 0.9.0 without a password = 0.8.0 within
+  noise; password: no measurable cost; TLS: about 10–20 % less throughput, higher p99.
+- **Not verified locally:** the Docker smoke test (no Docker daemon in the sandbox; CI runs it),
+  the IPv6 loopback test (no IPv6 in the sandbox; runs on CI runners where `::1` exists), and
+  Redis 8 differential results (CI only).
+
 ## Roadmap
 
 | Version | Scope | Status |
@@ -317,5 +351,5 @@ management.
 | 0.1.0–0.6.0 | Core, expiry, server, persistence, Docker/CI, group commit | ✅ |
 | 0.7.0 | Hash, List, Set types; differential tests vs. Redis | ✅ |
 | 0.8.0 | Memory limit (`maxmemory`) with LRU/LFU eviction; AOF format v2 | ✅ |
-| 0.9.0 | Authentication, protected mode, TLS | In progress |
+| 0.9.0 | Authentication, protected mode, TLS | Implemented, PR to `main`; not released |
 | 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | Planned |
