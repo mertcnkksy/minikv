@@ -5,7 +5,8 @@ Guidance for AI coding agents (and human contributors) working on MiniKV.
 ## Project Overview
 
 MiniKV is a Redis-inspired, in-memory key-value database written in pure Python 3.12.
-The current release is **v0.7.0** (hash, list and set data types). The roadmap in `README.md` lists the next versions.
+The current release is **v0.8.0** (memory limit with LRU/LFU eviction; AOF format v2).
+The roadmap in `README.md` lists the next versions.
 
 ## Setup and Commands
 
@@ -189,6 +190,32 @@ python benchmarks/run_benchmarks.py --requests 5000
 - Performance figures in the README must state how they were measured (tool, requests,
   clients, pipeline, environment) and be described as indicative.
 - Benchmark code must not require tools beyond the standard library and MiniKV.
+
+## Git Safety and Permissions
+
+These rules exist because a commit (`73b5815`) was once created and pushed to `main` before the
+maintainer's written approval (see PROJECT_STATUS.md, "Incident log").
+
+- **Check the repository before any write.** At the start of every session and before every
+  commit or push, compare `git rev-parse HEAD`, `git rev-parse origin/main` (after
+  `git fetch`) and `git status` with what PROJECT_STATUS.md and the conversation lead you to
+  expect.
+- **Stop on surprises.** If there is a commit, branch, tag or working-tree change you did not
+  make in this conversation, or that does not match PROJECT_STATUS.md, do not commit, push,
+  merge, tag or rewrite anything. Inspect it read-only and report it to the maintainer.
+- **Each permission is separate.** Commit, push, merge, release (version bump and release
+  commit) and tag are distinct actions; approval of one never implies another. Every one needs
+  the maintainer's explicit approval in the current conversation, for that specific change.
+- **Approvals do not carry over.** An approval covers the task it was given for. It does not
+  authorise later commits, pushes or other actions, even in the same conversation or session,
+  and a summary of an earlier session is not an approval.
+- **Branches and Pull Requests.** Future development tasks run on a separate branch
+  (e.g. `fix/...`, `feat/...`, `docs/...`) and reach `main` through a Pull Request that the
+  maintainer reviews; merging is a separate approval. Commit directly to `main` only when the
+  maintainer explicitly asks for it for that change.
+- **Never rewrite published history**: no force push, no rebase or amend of pushed commits, no
+  deleting branches or tags, unless the maintainer explicitly asks for that exact operation.
+- Being technically able to push (the sandbox can) is not permission to push.
 
 ## Commit Conventions
 
