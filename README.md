@@ -10,9 +10,9 @@ It speaks the Redis protocol (RESP2), so `redis-cli`, `redis-benchmark`, and Red
 can talk to it directly, and it persists data to disk with snapshots and an append-only file. It is built as a learning-oriented yet production-minded project: a small
 core with clean module boundaries, full type hints, and a thorough test suite.
 
-> **Status:** `v0.8.0` — memory limit with LRU/LFU eviction, and an append-only file that
-> replays the same dataset after any restart (format v2). A learning project; not intended for
-> production use.
+> **Status:** `v0.9.0` — password authentication, protected mode and TLS, on top of the memory
+> limit with LRU/LFU eviction and the versioned append-only file of 0.8.0. A learning project;
+> its security features are tested but not audited, and it is not intended for production use.
 
 ## Features
 
@@ -38,7 +38,7 @@ core with clean module boundaries, full type hints, and a thorough test suite.
   whose last command was cut off by a crash
 - **Access control for a learning project:** password authentication (`AUTH`, `HELLO ... AUTH`)
   with constant-time comparison, Redis-style protected mode (no password → loopback clients
-  only), and TLS 1.2+ with the standard `ssl` module (unreleased; planned for 0.9.0)
+  only), and TLS 1.2+ with the standard `ssl` module
 - **Graceful shutdown** on `SIGINT`/`SIGTERM`, connection limits, and protocol-level safety limits
 - **Deterministic time** via an injectable clock, making expiry fully testable without `sleep`
 - **Ready to ship:** multi-stage Docker image (non-root, health check, graceful `docker stop`),
@@ -66,8 +66,10 @@ pip install -e ".[dev]"
 
 ```bash
 docker build -t minikv .
-python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
-chmod 644 minikv_password.txt                  # readable by the container's minikv user
+python3 -c "import pathlib, secrets; pathlib.Path('minikv_password.txt').write_text(secrets.token_urlsafe(32) + '\n')"
+# Linux: let the container's user read the file, but not other local users (see below)
+uid=$(docker run --rm --entrypoint id minikv -u)
+sudo chown "$uid:$(id -g)" minikv_password.txt && sudo chmod 440 minikv_password.txt
 docker run -d --name minikv -p 127.0.0.1:6380:6380 -v minikv-data:/data \
     -e MINIKV_PASSWORD_FILE=/run/secrets/minikv_password \
     -v "$PWD/minikv_password.txt:/run/secrets/minikv_password:ro" minikv
@@ -86,11 +88,26 @@ Or with Docker Compose, which does the same (port on `127.0.0.1`, password from 
 secret `minikv_password.txt`, which `.gitignore` keeps out of Git):
 
 ```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
-chmod 644 minikv_password.txt
+python3 -c "import pathlib, secrets; pathlib.Path('minikv_password.txt').write_text(secrets.token_urlsafe(32) + '\n')"
+docker compose build
+uid=$(docker compose run --rm --no-deps --entrypoint id minikv -u)       # Linux only
+sudo chown "$uid:$(id -g)" minikv_password.txt && sudo chmod 440 minikv_password.txt
 docker compose up -d
 docker compose down          # data stays in the minikv-data volume
 ```
+
+**Password file.** Write it with the command above, which works in bash and PowerShell (use
+`python` on Windows): one line, UTF-8 without a byte order mark. Shell redirection in Windows
+PowerShell 5.1 (`> file`) writes UTF-16, which the server refuses, and some editors add a byte
+order mark, which would become part of the password. `.gitignore` and `.dockerignore` keep the
+file out of Git and out of the image's build context. A Compose file secret, like the `-v` mount,
+is a bind mount: the file keeps its host owner and mode inside the container (Compose ignores
+`uid`, `gid` and `mode` for file secrets outside Swarm). The server runs as the unprivileged
+`minikv` user, whose numeric ID the `id -u` command prints, so on Linux the commands above make
+that user the owner, give your group read access for `minikv connect`, and leave other local
+users without access (`440`). Avoid `chmod 644`, which lets every local user read the password.
+On Docker Desktop (Windows, macOS) files are shared without Unix owners; keep the file in your
+own user folder, where your account's permissions protect it.
 
 The image runs as an unprivileged `minikv` user, stores data in the `/data` volume, enables the
 append-only file by default, and reports its health with `minikv connect PING`, which reads the
@@ -605,7 +622,8 @@ MiniKV is not meant to guard production data.
 ### Authentication
 
 ```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
+python3 -c "import pathlib, secrets; pathlib.Path('minikv_password.txt').write_text(secrets.token_urlsafe(32) + '\n')"
+chmod 600 minikv_password.txt                # only you (the server runs as you here)
 minikv serve --requirepass-file minikv_password.txt
 MINIKV_PASSWORD_FILE=minikv_password.txt minikv connect
 minikv connect --askpass                     # prompts without echoing
@@ -970,8 +988,8 @@ python benchmarks/run_benchmarks.py --requests 20000 --pipelines 1,16 --output r
 CI runs this comparison on every push and attaches the table to the workflow summary.
 
 **Cost of authentication and TLS.** Medians of 7 alternating rounds of `redis-benchmark`
-(50,000 requests, 20 clients, persistence off) against MiniKV 0.8.0 and the 0.9.0 development
-code, on one 2-vCPU Linux container with CPython 3.12; p99 in milliseconds in brackets:
+(50,000 requests, 20 clients, persistence off) against MiniKV 0.8.0 and 0.9.0 (measured on
+the code that became 0.9.0, before the version bump), on one 2-vCPU Linux container with CPython 3.12; p99 in milliseconds in brackets:
 
 | Server                | SET, no pipeline  | GET, no pipeline  | SET, pipeline 16 | GET, pipeline 16  |
 |-----------------------|------------------:|------------------:|-----------------:|------------------:|
@@ -1033,7 +1051,7 @@ for release history.
 | 6     | 0.6.0   | ✅ Group commit for the append-only file                        |
 | 7     | 0.7.0   | ✅ Hash, List and Set data types, differential tests vs. Redis  |
 | 8     | 0.8.0   | ✅ Memory limit (`maxmemory`) with LRU/LFU eviction; AOF v2     |
-| 9     | 0.9.0   | 🚧 Authentication, protected mode and TLS (on `main`, unreleased) |
+| 9     | 0.9.0   | ✅ Authentication, protected mode and TLS                       |
 | 10    | 1.0.0   | Stable API, performance report against Redis, full documentation |
 
 ## Known Limitations

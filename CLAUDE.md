@@ -187,7 +187,7 @@ embedded shell uses the same `Database.execute` path.
   (`--aof-legacy-replay strict`), backed up and converted; replies wait for group commit; AOF
   rewrite emits containers in batches of 64 elements plus `PEXPIREAT`.
 - Default port 6380 so MiniKV can run beside a real Redis.
-- Security (developed for 0.9.0): one `requirepass`-style password, no ACL; passwords are
+- Security (since 0.9.0): one `requirepass`-style password, no ACL; passwords are
   `Secret` values and never logged or persisted; exactly one password source; protected mode
   on by default (no password → loopback clients only); TLS via stdlib `ssl`, TLS 1.2+, clients
   verify by default; `tests/tls/` keys are test-only. Rules in AGENTS.md, "Security Rules".
