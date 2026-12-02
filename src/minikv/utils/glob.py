@@ -61,34 +61,50 @@ def _translate_class(pattern: str, start: int) -> tuple[str, int] | None:
 def compile_glob(pattern: str) -> re.Pattern[str]:
     """Compile a Redis-style glob pattern into a regular expression.
 
+    The pattern is split at ``*`` into segments that match a fixed number of
+    characters. A string matches if the first segment is a prefix, the last a
+    suffix, and the others occur in order in between; taking the earliest
+    occurrence of each middle segment is always right, because it leaves the
+    most room for the rest. Each middle segment is therefore matched lazily
+    inside an atomic group, ``(?>.*?segment)``, which the regex engine never
+    re-enters. This keeps matching at O(len(text) * len(pattern)) instead of
+    the polynomial blow-up of a plain ``.*a.*a.*a...`` translation, where a
+    pattern with many ``*`` could block the server for minutes (the issue Redis
+    fixed as CVE-2022-36021). The set of matching strings is unchanged.
+
     Args:
         pattern: The glob pattern.
 
     Returns:
         A compiled regex; use :meth:`re.Pattern.fullmatch` to test keys.
     """
-    fragments: list[str] = []
+    segments: list[list[str]] = [[]]
     index = 0
     while index < len(pattern):
         char = pattern[index]
         if char == "*":
-            fragments.append(".*")
+            segments.append([])
             index += 1
         elif char == "?":
-            fragments.append(".")
+            segments[-1].append(".")
             index += 1
         elif char == "[":
             translated = _translate_class(pattern, index + 1)
             if translated is None:
-                fragments.append(re.escape(char))
+                segments[-1].append(re.escape(char))
                 index += 1
             else:
                 fragment, index = translated
-                fragments.append(fragment)
+                segments[-1].append(fragment)
         else:
             literal, index = _read_char(pattern, index)
-            fragments.append(re.escape(literal))
-    return re.compile("".join(fragments), re.DOTALL)
+            segments[-1].append(re.escape(literal))
+    parts = ["".join(segment) for segment in segments]
+    if len(parts) == 1:
+        return re.compile(parts[0], re.DOTALL)
+    first, *middle, last = parts
+    regex = first + "".join(f"(?>.*?{part})" for part in middle if part) + ".*" + last
+    return re.compile(regex, re.DOTALL)
 
 
 def glob_match(pattern: str, text: str) -> bool:

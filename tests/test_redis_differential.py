@@ -173,6 +173,9 @@ GENERIC = [
     ["OBJECT", "freq", "missing"], ["OBJECT", "foo"], ["OBJECT", "Foo", "k"],
     ["NOSUCH"], ["nosuch", "a", "bb"], ["NOSUCH", *[f"arg{i}" for i in range(10)]],
     ["NOSUCH", "x" * 50, "y" * 50, "z" * 50, "w"], ["N" * 200, "a"],
+    # Many '*' (once a minutes-long KEYS in MiniKV; CVE-2022-36021 in Redis).
+    ["SET", "a" * 40, "v"], ["SET", "a" * 39 + "b", "v"], ["KEYS", "*a" * 30 + "*b"],
+    ["KEYS", "*a" * 30], ["KEYS", "[a-a]*" * 12 + "b"], ["KEYS", "*?" * 41],
 ]
 
 
