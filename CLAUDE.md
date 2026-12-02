@@ -93,8 +93,11 @@ src/minikv/
 ├── cli/               # app.py (minikv / serve / connect / benchmark), repl.py, formatting.py
 └── utils/             # glob.py (Redis glob), numbers.py (strict int64)
 tests/                 # pytest suite; conftest.py fixtures, helpers.py (servers, processes)
-benchmarks/            # run_benchmarks.py (persistence-mode comparison)
+benchmarks/            # run_benchmarks.py (persistence modes), redis_comparison.py (vs. Redis),
+                       # results/ (raw JSON of published comparisons)
 scripts/               # docker_smoke_test.sh (end-to-end image test)
+docs/                  # ARCHITECTURE, COMMANDS, COMPATIBILITY, SECURITY, BENCHMARKS, API;
+                       # releases/ (draft release notes)
 .github/workflows/     # ci.yml
 ```
 
@@ -137,7 +140,8 @@ embedded shell uses the same `Database.execute` path.
 - `tests/test_project_metadata.py` keeps the version in sync across the Dockerfile label,
   the Compose image tag, the `## [x.y.z]` CHANGELOG heading and the README status
   (`` `vx.y.z` ``). Update them together.
-- New commands: also update the README command tables and `tests/test_registry.py`.
+- New commands: also update `docs/COMMANDS.md` and `tests/test_registry.py`; `tests/test_docs.py`
+  checks the command list and the documentation links, `tests/test_public_api.py` the stable API.
 - After changes to the Dockerfile, CLI options, checked log messages or shutdown code, build
   the image and run `bash scripts/docker_smoke_test.sh <image>`.
 - CI must stay green on Linux, macOS and Windows × Python 3.12 and 3.13. Never drop a matrix
