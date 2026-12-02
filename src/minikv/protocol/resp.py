@@ -301,6 +301,8 @@ class ReplyParser:
 
     def __init__(self) -> None:
         self._buffer = bytearray()
+        # Progress through an incomplete top-level array: (items, count, next offset).
+        self._array: tuple[list[Reply], int, int] | None = None
 
     def feed(self, data: bytes) -> None:
         """Append newly received bytes."""
@@ -309,6 +311,11 @@ class ReplyParser:
     def next_reply(self) -> tuple[bool, Reply]:
         """Try to decode one complete reply.
 
+        The elements of a top-level array that are already complete are kept
+        between calls, so a large reply (``KEYS``, ``HGETALL``, ``LRANGE``)
+        arriving in many chunks is parsed in linear time rather than from the
+        start after every chunk.
+
         Returns:
             ``(True, reply)`` if a reply was decoded, otherwise ``(False, None)``.
 
@@ -316,11 +323,28 @@ class ReplyParser:
             ProtocolError: If the server sent malformed data.
         """
         try:
-            reply, end = self._parse(0)
+            reply, end = self._parse_top_level()
         except _Incomplete:
             return False, None
         del self._buffer[:end]
         return True, reply
+
+    def _parse_top_level(self) -> tuple[Reply, int]:
+        if self._array is None:
+            if self._buffer[:1] != b"*":
+                return self._parse(0)
+            line, pos = self._line(1)
+            count = self._integer(line)
+            if count < 0:
+                return None, pos
+            self._array = ([], count, pos)
+        items, count, pos = self._array
+        while len(items) < count:
+            item, pos = self._parse(pos)  # offsets stay valid: the buffer only grows
+            items.append(item)
+            self._array = (items, count, pos)
+        self._array = None
+        return items, pos
 
     def _line(self, start: int) -> tuple[bytes, int]:
         end = self._buffer.find(CRLF, start)

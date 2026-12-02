@@ -213,6 +213,27 @@ def test_reply_parser_incremental() -> None:
     assert parser.next_reply() == (True, ["hello", 7, None])
 
 
+def test_reply_parser_keeps_array_progress_across_chunks() -> None:
+    """Regression: an incomplete array was parsed again from the start after every chunk, so a
+    reply of n elements in many chunks cost O(n^2); 80,000 keys took 1.2 s instead of 0.1 s."""
+    import time
+
+    replies = [["a" * 10] * 200_000, "after", ["nested", ["x", 1], None], [], None]
+    data = b"".join(encode_response(reply) for reply in replies) + b"*-1\r\n"
+    parser = ReplyParser()
+    decoded = []
+    started = time.perf_counter()
+    for start in range(0, len(data), 1024):  # about 2,800 chunks
+        parser.feed(data[start : start + 1024])
+        while True:
+            ok, reply = parser.next_reply()
+            if not ok:
+                break
+            decoded.append(reply)
+    assert decoded == [*replies, None]
+    assert time.perf_counter() - started < 5.0  # well under a second now; minutes before
+
+
 @pytest.mark.parametrize("data", [b"?what\r\n", b":abc\r\n"])
 def test_reply_parser_rejects_garbage(data: bytes) -> None:
     parser = ReplyParser()
