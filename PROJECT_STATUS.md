@@ -5,32 +5,38 @@ it at the end of every milestone. Everything below was verified against the sour
 history, test runs and GitHub Actions logs on the date shown; re-check anything that may have
 changed since.
 
-**Last updated:** 2026-12-02 (v1.0.0 release commit `chore: release v1.0.0` on `release/v1.0.0`,
-proposed by PR #5 "Release v1.0.0 — Stable Release". **The tag `v1.0.0` and the GitHub Release
-are not created yet**: the maintainer creates and pushes the tag from their machine (Ubuntu,
-`~/minikv`) and publishes the release from `docs/releases/v1.0.0.md` after final approval. Check
-PR #5, CI, tags and releases on GitHub before continuing. **1.0.0 is the last planned
-milestone; no further development phase is planned.**)
+**Last updated:** 2026-12-02 (v1.0.0 published).
+
+**Project status: COMPLETED.** All ten planned milestones are complete. The annotated tag
+`v1.0.0` points to release merge commit `b2675acfb9f8479fb81587f3917aebb37de5de5e`
+(PR #5). GitHub Release was published on 2026-12-02 at 13:32 TRT (10:32 UTC) and is marked
+as the latest stable release. Tag CI and GHCR publication passed. No further development
+phase is planned; maintenance requires an explicit decision by the maintainer.
+
+- Release: https://github.com/mertcnkksy/minikv/releases/tag/v1.0.0
+- Tag CI: https://github.com/mertcnkksy/minikv/actions/runs/46860515040
+- Release PR: https://github.com/mertcnkksy/minikv/pull/5
 
 ## Snapshot
 
 | Item | Value |
 |------|-------|
-| Current version | **1.0.0** (`src/minikv/__init__.py`), set by the release commit on `release/v1.0.0` |
-| Branches | `main` (= `0d48b1e` before the release PR); `release/v1.0.0` (release commit, PR #5); merged and kept on GitHub: `feat/v1.0.0-stable` (`60657eb`, PR #4), `release/v0.9.0` (`f554211`, PR #3), `feat/v0.9.0-security` (`553174e`, PR #2), `release/v0.8.0` (`bcf98ca`, PR #1) |
+| Current version | **1.0.0** (`src/minikv/__init__.py`), published stable release |
+| Branches | `main` includes release merge `b2675ac`; merged and kept on GitHub: `release/v1.0.0` (`00b82a2`, PR #5), `feat/v1.0.0-stable` (`60657eb`, PR #4), `release/v0.9.0` (`f554211`, PR #3), `feat/v0.9.0-security` (`553174e`, PR #2), `release/v0.8.0` (`bcf98ca`, PR #1) |
+| v1.0.0 release | PR #5: `00b82a2` chore: release v1.0.0, merge `b2675ac`; PR CI 46846045863, main CI 46846415590 and tag CI 46860515040 all green. GitHub Release published 2026-12-02; latest stable release. |
 | v1.0.0 stabilisation | PR #4 (https://github.com/mertcnkksy/minikv/pull/4): `f65bbc5` fix KEYS glob, `6b3e03b` fix client reply parser, `65e5f44` tests (public API, killed process), `30c7449` Redis benchmark, `661dbe2` docs, `60657eb` status and rules, merge `0d48b1e`. CI: PR run 46844325583, `main` run 46844693517 — green on the first attempt; Ubuntu and macOS 1,072 passed / 92 skipped, Windows 1,076 / 92, Redis 8.0.5 compatibility 92 / 0, Docker smoke test and benchmark green |
 | v0.9.0 release | PR #3 (https://github.com/mertcnkksy/minikv/pull/3): `0fc411b` chore: release v0.9.0, `f554211` docs fix, merge `22860ed`. CI: PR runs 46836741078 and 46837075345, `main` run 46837363037, tag run 46838260464 — all green on the first attempt; Ubuntu and macOS 1,028 passed / 92 skipped, Windows 1,032 / 92, Redis 8.0.5 compatibility 92 / 0 |
 | v0.9.0 commits | `7295400` merge of PR #2 (https://github.com/mertcnkksy/minikv/pull/2): `aab5849` docs (v0.8.0 state), `43f2a65` auth in the command layer, `f585fdd` TLS config + test-only certs, `4384159` server (sessions, protected mode, TLS listener), `909c74c` client/CLI, `3a7da21` tests, `74bebd9` Docker, `553174e` docs |
 | CI for v0.9.0 | ✅ PR #2 run 46755378063 (macOS job not acquired by a runner on the first attempt — GitHub capacity — green on the single allowed re-run), ✅ `main` run 46758462098 (all jobs green on the first attempt; Publish skipped: no tag). Test counts per job: Ubuntu and macOS (both Python environments) 1,027 passed / 92 skipped, Windows 1,031 / 92 (4 extra `SIGBREAK` cases); skips: Redis tools absent in those jobs, by design; the IPv6 loopback test runs there. Release PR #3 run 46836741078 (release commit `0fc411b`): Ubuntu and macOS 1,028 / 92, Windows 1,032 / 92, compatibility 92 / 0, Docker smoke test and benchmark green, all on the first attempt; Redis 8.0.5 compatibility 92 passed, 0 skipped; Docker smoke test incl. protected mode, AUTH and TLS passed; benchmark green |
 | Latest commits (0.8.0) | `6885a20` Release v0.8.0 — Memory Management and AOF Reliability (#1) (merge of `ecde24c` chore: release v0.8.0, `b798e55` and `bcf98ca` fix(ci) macOS job), `73b5815` fix: log expired keys and pause expiry while loading the AOF (pushed before written approval; see *Incident log*), `143e30c`, `665ca8e` |
-| Latest tag | `v0.9.0` (annotated, object `182dff3`) → `22860ed`, created and pushed by the maintainer on 2026-12-02. Its tagger e-mail is `github-epostan@ornek.com`, a placeholder from the maintainer's Git configuration (harmless; worth fixing in `git config user.email` before the next tag). `v0.8.0` → `6885a20` |
+| Latest tag | `v1.0.0` (annotated, object `fa16d99cefb184a65861ae3a5955aa36c937587e`) → `b2675acfb9f8479fb81587f3917aebb37de5de5e`; pushed by the maintainer on 2026-12-02. Tagger email no longer uses the earlier placeholder. `v0.9.0` → `22860ed`; `v0.8.0` → `6885a20`. |
 | CI for v0.8.0 | ✅ PR #1 run 46741780135, ✅ `main` run 46744364629, ✅ tag run 46746461763 — all jobs green, tag run incl. **Publish**. Test counts per job: Ubuntu and macOS 864 passed / 82 skipped, Windows 868 / 82 (skips: Redis tools absent in those jobs, by design); Redis 8.0.5 compatibility 82 passed, 0 skipped |
 | Earlier CI | `143e30c` ✅ run 46546673749; `73b5815` run 46674794527 (macOS / Python 3.13 never got a runner in 5 attempts; fixed by the single macOS job) |
 | CI on tag `v0.7.0` | ✅ run 46538725463 — all jobs green, including **Publish** |
-| Docker image | `ghcr.io/mertcnkksy/minikv:0.9.0`, `:0.9`, `:latest` (published by tag run 46838260464); `0.8.0`, `0.8` by run 46746461763 |
+| Docker image | `ghcr.io/mertcnkksy/minikv:1.0.0`, `:1.0`, `:latest` — published by tag run 46860515040; manifest digest `sha256:2bb11821624219f8d91d27f14d053dd8db6c66c66a12951116d55fc2a87ae1b1`. Earlier `0.9.0`, `0.9` and `0.8.0`, `0.8` published by their tag runs. Anonymous pull access remains unverified. |
 | Commands | **55** (`AUTH` added in v0.9.0; 54 in v0.8.0) |
 | Tests | v1.0.0: **1,164 tests — 1,163 passed, 1 skipped** locally (IPv6), unchanged by the release commit. v0.9.0: **1,120 tests — 1,119 passed, 1 skipped** locally (Python 3.13, Redis 7.0.15; skip: IPv6 loopback absent in the sandbox): PR #2's 1,119 tests (1,118 passed, 1 skipped) plus one metadata test from the release commit. v0.8.0: 946 |
-| Release state | v1.0.0: release commit prepared (CHANGELOG `[1.0.0] - 2026-12-02`), **tag and GitHub Release pending** (maintainer). v0.9.0 released 2026-12-02 (tag and GHCR images) |
+| Release state | **COMPLETED** — v1.0.0 published (2026-12-02); GitHub Release, tag CI and GHCR successful. No further planned milestone. |
 
 ## Completed milestones
 
@@ -46,11 +52,12 @@ milestone; no further development phase is planned.**)
 | 0.7.0 | 2026-12-01 | `8546833`, `f763792`, `2c26656`, `1486fbb` | Hash, List, Set types; snapshot v2; differential tests vs. Redis |
 | 0.8.0 | 2026-12-02 (tag) | `665ca8e`, `143e30c`, `73b5815`, `6885a20` | Memory limit with LRU/LFU eviction, `OBJECT`, AOF format v2 with logged expirations, legacy AOF migration |
 | 0.9.0 | 2026-12-02 (tag) | `7295400` (PR #2), `22860ed` (PR #3) | Password authentication (`AUTH`, `HELLO ... AUTH`), protected mode, TLS, client/CLI/Docker integration |
+| 1.0.0 | 2026-12-02 (tag and GitHub Release) | `0d48b1e` (PR #4), `b2675ac` (PR #5) | Stable API, bug fixes, Redis comparison, complete documentation |
 
-Full Git history (21 commits on `main`): `a5ab82c` initial commit → `e08df7e` → `fad3c77`
+Git history through v0.8.0: `a5ab82c` initial commit → `e08df7e` → `fad3c77`
 (merge of the GitHub-created repository) → the commits above → `c469921` (CLAUDE.md,
 PROJECT_STATUS.md) → `665ca8e`, `143e30c`, `73b5815` → `6885a20` (merge of PR #1: `ecde24c`,
-`b798e55`, `bcf98ca`). Tags `v0.1.0`–`v0.8.0` all exist on `origin`.
+`b798e55`, `bcf98ca`). Tags `v0.1.0`–`v0.8.0` were recorded at that milestone; v0.9.0 and v1.0.0 are recorded above.
 
 ## Current features
 
@@ -301,9 +308,10 @@ maintainer must verify the repository and stop on the first failure.
 - **Memory estimate limits:** containers whose first 16 elements are much smaller than the rest
   are underestimated; the process uses more than `maxmemory` (interpreter, buffers, background
   copies). Documented in the README.
-- **Unverified:** whether the GHCR package `minikv` is public (cannot be queried from the
-  sandbox). Check *Packages → minikv → Package settings* on GitHub; README `docker pull`
-  instructions need it to be public.
+- **Unverified:** anonymous pull access to the GHCR package `minikv`. Publication of all three
+  v1.0.0 image tags was verified in the Actions logs. The available GitHub connection does not
+  permit querying package visibility. Check *Packages → minikv → Package settings* or perform
+  an unauthenticated pull; publication alone does not prove public access.
 - CI runs for `v0.5.0` and `v0.6.0` failed, so their `publish` job never ran and no images exist
   for those versions. Causes: the Docker smoke test's exact `TTL 3600` check (both; fixed by
   `ec3c4a7`), a macOS runner that was never acquired (v0.5.0, GitHub capacity) and the Windows
@@ -311,31 +319,29 @@ maintainer must verify the repository and stop on the first failure.
 
 ## Unfinished work
 
-1. **v1.0.0 publication:** after PR #5 is merged, the maintainer creates the annotated tag
-   `v1.0.0` on the merge commit and pushes it (tag pushes are blocked for Claude); the tag run
-   publishes GHCR `1.0.0`, `1.0`, `latest`. Then the GitHub Release is published with the text of
-   `docs/releases/v1.0.0.md` (its links point to the tag and work once it exists). Record the tag,
-   the tag CI run, the images and the release here. Before tagging, fix the placeholder Git
-   e-mail seen on the `v0.9.0` tag.
-2. CI benchmark numbers are single runs on shared runners; the same code measured 1.5–2× apart
-   between runs on 2026-12-01 (e.g. memory SET P1 24,027 vs 13,604 req/s). Compare versions only
-   with repeated runs on one machine.
-3. Verify GHCR package visibility (maintainer, on GitHub).
-4. Possible later additions (not planned yet): `MEMORY USAGE`, `INFO`, `CONFIG GET/SET`, a lock
-   file against two processes on one data directory.
+No planned development or release tasks remain. Optional maintenance checks are not a new
+milestone:
+
+1. Confirm anonymous GHCR pull access (not verified by the available connection).
+2. CI benchmark results are indicative single runs on shared runners; compare versions only
+   with repeated runs on one machine. The v1.0.0 Redis comparison already uses five rounds.
+3. Possible additions such as `MEMORY USAGE`, `INFO`, `CONFIG GET/SET` or a data-directory lock
+   are explicitly outside the completed roadmap; no implementation is planned.
+
 
 ## Current milestone: v1.0.0 — stable release
 
-Task of 2026-12-02 (maintainer): stabilise, review, compare with Redis, document. No new
-features, no version bump; branch, commits, push, PR, CI and merge approved for this task; the
-1.0.0 release commit, tag and GitHub Release wait for the maintainer's final approval.
+Task of 2026-12-02 (maintainer): stabilise, review, compare with Redis, document and publish
+the final planned milestone.
 
-**State:** stabilisation merged by PR #4 (`0d48b1e`, CI green). Release commit
-`chore: release v1.0.0` on `release/v1.0.0` (PR #5): version 1.0.0 in `__init__.py`, the
-Dockerfile label and Compose; CHANGELOG `[1.0.0] - 2026-12-02`; README status and roadmap; final
-GitHub Release text `docs/releases/v1.0.0.md` (absolute links to the tag); durability documented
-per failure (killed process vs. power loss; `everysec`'s second is a target, not a bound). Tag
-and GitHub Release await the maintainer.
+**State: COMPLETED.** Stabilisation merged by PR #4 (`0d48b1e`); release commit
+`00b82a2` (`chore: release v1.0.0`) merged by PR #5 as `b2675ac`. Version metadata,
+CHANGELOG, README, and final release notes were updated. Durability is documented per
+failure (killed process vs. power loss; `everysec`'s second is a target, not a bound).
+The maintainer pushed the annotated tag and published the stable GitHub Release.
+PR, main and tag CI succeeded, including Redis compatibility, Docker, benchmark and
+GHCR publication (tag only). No further development phase is planned.
+
 
 - **Review** (protocol and binary safety, pipelining, connection lifecycle, shutdown, TTL and
   active expiry, memory accounting and eviction, snapshots, AOF replay and rewrite, group commit,
@@ -365,13 +371,13 @@ and GitHub Release await the maintainer.
   throughput without pipelining and 6–15 % with pipeline 16; p50 ~2 ms vs ~0.2 ms; dataset RSS
   growth 83 vs 32 MiB. Report: `docs/BENCHMARKS.md`.
 - **Documentation:** README rewritten (1,094 → about 330 lines); new `docs/ARCHITECTURE.md`,
-  `COMMANDS.md`, `COMPATIBILITY.md`, `SECURITY.md`, `BENCHMARKS.md`, `API.md`, and the draft
-  release notes `docs/releases/v1.0.0.md` (not published).
+  `COMMANDS.md`, `COMPATIBILITY.md`, `SECURITY.md`, `BENCHMARKS.md`, `API.md`, and the final
+  release notes `docs/releases/v1.0.0.md` (published on GitHub).
 - **Tests:** **1,164** (1,163 passed, 1 skipped locally: IPv6) = the 1,120 of v0.9.0 + 44 new.
   Byte-compile, `git diff --check`, version checks and the wheel install pass. The Docker smoke
   test runs only in CI (no Docker daemon in the sandbox; Dockerfile and CLI unchanged).
-- **Next:** tag `v1.0.0` and GitHub Release by the maintainer (see *Unfinished work*). No
-  development phase after 1.0.0 is planned; new work needs the maintainer's explicit decision.
+- **Closure:** tag, GitHub Release and GHCR publication verified. No development phase after
+  1.0.0 is planned; new work needs the maintainer's explicit decision.
 
 ## v0.9.0 (authentication, protected mode, TLS — released)
 
@@ -380,9 +386,9 @@ Scope agreed with the maintainer on 2026-12-02: `requirepass`-style authenticati
 `connect` / `benchmark` / Docker integration. No ACL, multiple users, mTLS or certificate
 management.
 
-**State (2026-12-02):** merged to `main` by PR #2 (`7295400`; commits listed in the snapshot),
-PR and `main` CI green; release commit prepared (version 0.9.0, CHANGELOG `[0.9.0]`); tag
-pending. Details in the CHANGELOG `[0.9.0]` section and the README "Security" section.
+**State (2026-12-02):** merged to `main` by PR #2 (`7295400`), release PR #3 merged as
+`22860ed`; v0.9.0 tag and GHCR published successfully. Details in the CHANGELOG `[0.9.0]`
+section and the security documentation.
 
 - **Release preparation:** `.dockerignore` excludes `minikv_password.txt` (a metadata test checks
   both ignore files); the README and the Compose file explain the password file's permissions:
@@ -423,5 +429,5 @@ pending. Details in the CHANGELOG `[0.9.0]` section and the README "Security" se
 | 0.7.0 | Hash, List, Set types; differential tests vs. Redis | ✅ |
 | 0.8.0 | Memory limit (`maxmemory`) with LRU/LFU eviction; AOF format v2 | ✅ |
 | 0.9.0 | Authentication, protected mode, TLS | ✅ |
-| 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | ✅ Release commit; tag and GitHub Release pending (maintainer) |
+| 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | ✅ COMPLETED — released 2026-12-02 |
 | after 1.0.0 | — | Nothing planned |
