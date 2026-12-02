@@ -1,6 +1,15 @@
-# Before the first start, create the password file (one line, never commit it):
-#   python3 -c "import secrets; print(secrets.token_urlsafe(32))" > minikv_password.txt
-#   chmod 644 minikv_password.txt   # Compose mounts it as is; the container's minikv user reads it
+# Before the first start, create the password file (one line, UTF-8 without BOM; never commit
+# it: .gitignore and .dockerignore exclude it). Works in bash and PowerShell (python on Windows):
+#   python3 -c "import pathlib, secrets; pathlib.Path('minikv_password.txt').write_text(secrets.token_urlsafe(32) + '\n')"
+#
+# Compose bind-mounts the file with its host owner and mode (uid/gid/mode of a secret are ignored
+# for file secrets outside Swarm), and the server runs as the unprivileged user minikv, so that
+# user must be able to read it. On Linux, make the container user its owner and give your own
+# group read access, so other local users cannot read it (see the README, "Password file"):
+#   uid=$(docker compose run --rm --no-deps --entrypoint id minikv -u)
+#   sudo chown "$uid:$(id -g)" minikv_password.txt && sudo chmod 440 minikv_password.txt
+# Docker Desktop (Windows, macOS) shares files without Unix owners; keep the file in your own
+# user folder, where your account's permissions protect it.
 #
 # docker compose up -d       start MiniKV with persistent storage
 # docker compose down        stop it gracefully (data is kept in the volume)
@@ -10,7 +19,7 @@
 services:
   minikv:
     build: .
-    image: minikv:0.8.0
+    image: minikv:0.9.0
     container_name: minikv
     ports:
       # Only this machine can connect; publish on another address only with TLS.

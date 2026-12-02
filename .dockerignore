@@ -21,3 +21,5 @@ data
 benchmark-results.*
 Dockerfile
 docker-compose.yml
+# Never send the Compose password secret to the Docker daemon.
+minikv_password.txt

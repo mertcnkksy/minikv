@@ -30,3 +30,9 @@ def test_changelog_has_an_entry_for_this_version() -> None:
 def test_readme_status_mentions_this_version() -> None:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     assert f"`v{__version__}`" in text
+
+
+def test_password_secret_stays_out_of_git_and_the_build_context() -> None:
+    for name in (".gitignore", ".dockerignore"):
+        lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+        assert "minikv_password.txt" in lines, name

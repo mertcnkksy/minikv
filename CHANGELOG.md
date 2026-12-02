@@ -8,7 +8,9 @@ structural changes (new layers, interfaces and data flows).
 
 ## [Unreleased]
 
-_Authentication, Protected Mode and TLS (planned for 0.9.0)._
+## [0.9.0] - 2026-12-02
+
+_Authentication, Protected Mode and TLS._
 
 ### Added
 
@@ -59,6 +61,9 @@ _Authentication, Protected Mode and TLS (planned for 0.9.0)._
   that never answers the close does not delay the server's exit; connections close in parallel.
 - `scripts/docker_smoke_test.sh` also checks protected mode, authentication, TLS and that the
   password never appears in the container logs.
+- `.dockerignore` excludes `minikv_password.txt`, so the Compose secret is never sent to the
+  Docker daemon as part of the build context. The documentation explains how to restrict the
+  file's permissions (Compose mounts it with its host owner and mode).
 
 ### Security
 
@@ -452,7 +457,8 @@ _Phase 1: Core Database Engine._
   `CommandSpec` in a case-insensitive registry) → `StorageBackend` interface with an
   in-memory implementation. Handlers return wire-format-agnostic responses.
 
-[Unreleased]: https://github.com/mertcnkksy/minikv/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/mertcnkksy/minikv/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/mertcnkksy/minikv/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/mertcnkksy/minikv/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/mertcnkksy/minikv/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mertcnkksy/minikv/compare/v0.5.0...v0.6.0
