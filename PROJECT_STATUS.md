@@ -5,17 +5,20 @@ it at the end of every milestone. Everything below was verified against the sour
 history, test runs and GitHub Actions logs on the date shown; re-check anything that may have
 changed since.
 
-**Last updated:** 2026-12-02 (v0.9.0 released: release PR #3 merged as `22860ed`, annotated tag
-`v0.9.0` → `22860ed` pushed by the maintainer, tag CI 46838260464 green incl. Publish, GHCR
-images `0.9.0`, `0.9`, `latest`. v1.0.0 stabilisation in progress on `feat/v1.0.0-stable`; the
-version stays 0.9.0 until the maintainer approves the 1.0.0 release.)
+**Last updated:** 2026-12-02 (v1.0.0 release commit `chore: release v1.0.0` on `release/v1.0.0`,
+proposed by PR #5 "Release v1.0.0 — Stable Release". **The tag `v1.0.0` and the GitHub Release
+are not created yet**: the maintainer creates and pushes the tag from their machine (Ubuntu,
+`~/minikv`) and publishes the release from `docs/releases/v1.0.0.md` after final approval. Check
+PR #5, CI, tags and releases on GitHub before continuing. **1.0.0 is the last planned
+milestone; no further development phase is planned.**)
 
 ## Snapshot
 
 | Item | Value |
 |------|-------|
-| Current version | **0.9.0** (`src/minikv/__init__.py`) |
-| Branches | `main` (= `22860ed` at the start of v1.0.0 work); `feat/v1.0.0-stable` (v1.0.0 stabilisation); merged and kept on GitHub: `release/v0.9.0` (`f554211`, PR #3), `feat/v0.9.0-security` (`553174e`, PR #2), `release/v0.8.0` (`bcf98ca`, PR #1) |
+| Current version | **1.0.0** (`src/minikv/__init__.py`), set by the release commit on `release/v1.0.0` |
+| Branches | `main` (= `0d48b1e` before the release PR); `release/v1.0.0` (release commit, PR #5); merged and kept on GitHub: `feat/v1.0.0-stable` (`60657eb`, PR #4), `release/v0.9.0` (`f554211`, PR #3), `feat/v0.9.0-security` (`553174e`, PR #2), `release/v0.8.0` (`bcf98ca`, PR #1) |
+| v1.0.0 stabilisation | PR #4 (https://github.com/mertcnkksy/minikv/pull/4): `f65bbc5` fix KEYS glob, `6b3e03b` fix client reply parser, `65e5f44` tests (public API, killed process), `30c7449` Redis benchmark, `661dbe2` docs, `60657eb` status and rules, merge `0d48b1e`. CI: PR run 46844325583, `main` run 46844693517 — green on the first attempt; Ubuntu and macOS 1,072 passed / 92 skipped, Windows 1,076 / 92, Redis 8.0.5 compatibility 92 / 0, Docker smoke test and benchmark green |
 | v0.9.0 release | PR #3 (https://github.com/mertcnkksy/minikv/pull/3): `0fc411b` chore: release v0.9.0, `f554211` docs fix, merge `22860ed`. CI: PR runs 46836741078 and 46837075345, `main` run 46837363037, tag run 46838260464 — all green on the first attempt; Ubuntu and macOS 1,028 passed / 92 skipped, Windows 1,032 / 92, Redis 8.0.5 compatibility 92 / 0 |
 | v0.9.0 commits | `7295400` merge of PR #2 (https://github.com/mertcnkksy/minikv/pull/2): `aab5849` docs (v0.8.0 state), `43f2a65` auth in the command layer, `f585fdd` TLS config + test-only certs, `4384159` server (sessions, protected mode, TLS listener), `909c74c` client/CLI, `3a7da21` tests, `74bebd9` Docker, `553174e` docs |
 | CI for v0.9.0 | ✅ PR #2 run 46755378063 (macOS job not acquired by a runner on the first attempt — GitHub capacity — green on the single allowed re-run), ✅ `main` run 46758462098 (all jobs green on the first attempt; Publish skipped: no tag). Test counts per job: Ubuntu and macOS (both Python environments) 1,027 passed / 92 skipped, Windows 1,031 / 92 (4 extra `SIGBREAK` cases); skips: Redis tools absent in those jobs, by design; the IPv6 loopback test runs there. Release PR #3 run 46836741078 (release commit `0fc411b`): Ubuntu and macOS 1,028 / 92, Windows 1,032 / 92, compatibility 92 / 0, Docker smoke test and benchmark green, all on the first attempt; Redis 8.0.5 compatibility 92 passed, 0 skipped; Docker smoke test incl. protected mode, AUTH and TLS passed; benchmark green |
@@ -26,8 +29,8 @@ version stays 0.9.0 until the maintainer approves the 1.0.0 release.)
 | CI on tag `v0.7.0` | ✅ run 46538725463 — all jobs green, including **Publish** |
 | Docker image | `ghcr.io/mertcnkksy/minikv:0.9.0`, `:0.9`, `:latest` (published by tag run 46838260464); `0.8.0`, `0.8` by run 46746461763 |
 | Commands | **55** (`AUTH` added in v0.9.0; 54 in v0.8.0) |
-| Tests | v0.9.0: **1,120 tests — 1,119 passed, 1 skipped** locally (Python 3.13, Redis 7.0.15; skip: IPv6 loopback absent in the sandbox): PR #2's 1,119 tests (1,118 passed, 1 skipped) plus one metadata test from the release commit. v0.8.0: 946 |
-| Release state | **v0.9.0 released 2026-12-02** (tag and GHCR images). v1.0.0: in progress, see *Current milestone* |
+| Tests | v1.0.0: **1,164 tests — 1,163 passed, 1 skipped** locally (IPv6), unchanged by the release commit. v0.9.0: **1,120 tests — 1,119 passed, 1 skipped** locally (Python 3.13, Redis 7.0.15; skip: IPv6 loopback absent in the sandbox): PR #2's 1,119 tests (1,118 passed, 1 skipped) plus one metadata test from the release commit. v0.8.0: 946 |
+| Release state | v1.0.0: release commit prepared (CHANGELOG `[1.0.0] - 2026-12-02`), **tag and GitHub Release pending** (maintainer). v0.9.0 released 2026-12-02 (tag and GHCR images) |
 
 ## Completed milestones
 
@@ -308,10 +311,12 @@ maintainer must verify the repository and stop on the first failure.
 
 ## Unfinished work
 
-1. **v1.0.0:** stabilisation, review, Redis benchmark and documentation on
-   `feat/v1.0.0-stable` (see *Current milestone*). The 1.0.0 release commit, the tag and the
-   GitHub Release wait for the maintainer's final approval; the draft release notes are in
-   `docs/releases/v1.0.0.md`.
+1. **v1.0.0 publication:** after PR #5 is merged, the maintainer creates the annotated tag
+   `v1.0.0` on the merge commit and pushes it (tag pushes are blocked for Claude); the tag run
+   publishes GHCR `1.0.0`, `1.0`, `latest`. Then the GitHub Release is published with the text of
+   `docs/releases/v1.0.0.md` (its links point to the tag and work once it exists). Record the tag,
+   the tag CI run, the images and the release here. Before tagging, fix the placeholder Git
+   e-mail seen on the `v0.9.0` tag.
 2. CI benchmark numbers are single runs on shared runners; the same code measured 1.5–2× apart
    between runs on 2026-12-01 (e.g. memory SET P1 24,027 vs 13,604 req/s). Compare versions only
    with repeated runs on one machine.
@@ -325,8 +330,12 @@ Task of 2026-12-02 (maintainer): stabilise, review, compare with Redis, document
 features, no version bump; branch, commits, push, PR, CI and merge approved for this task; the
 1.0.0 release commit, tag and GitHub Release wait for the maintainer's final approval.
 
-**State:** implemented on `feat/v1.0.0-stable` and proposed to `main` by pull request (check its
-state and CI on GitHub). Version still 0.9.0; CHANGELOG changes under `[Unreleased]`.
+**State:** stabilisation merged by PR #4 (`0d48b1e`, CI green). Release commit
+`chore: release v1.0.0` on `release/v1.0.0` (PR #5): version 1.0.0 in `__init__.py`, the
+Dockerfile label and Compose; CHANGELOG `[1.0.0] - 2026-12-02`; README status and roadmap; final
+GitHub Release text `docs/releases/v1.0.0.md` (absolute links to the tag); durability documented
+per failure (killed process vs. power loss; `everysec`'s second is a target, not a bound). Tag
+and GitHub Release await the maintainer.
 
 - **Review** (protocol and binary safety, pipelining, connection lifecycle, shutdown, TTL and
   active expiry, memory accounting and eviction, snapshots, AOF replay and rewrite, group commit,
@@ -361,9 +370,8 @@ state and CI on GitHub). Version still 0.9.0; CHANGELOG changes under `[Unreleas
 - **Tests:** **1,164** (1,163 passed, 1 skipped locally: IPv6) = the 1,120 of v0.9.0 + 44 new.
   Byte-compile, `git diff --check`, version checks and the wheel install pass. The Docker smoke
   test runs only in CI (no Docker daemon in the sandbox; Dockerfile and CLI unchanged).
-- **Next:** after the PR is merged and `main` CI is green, the maintainer decides on the 1.0.0
-  release: release commit (version 1.0.0 everywhere, CHANGELOG `[1.0.0]`, README status, the
-  release notes' CI links), tag `v1.0.0` from their machine, GitHub Release from the draft.
+- **Next:** tag `v1.0.0` and GitHub Release by the maintainer (see *Unfinished work*). No
+  development phase after 1.0.0 is planned; new work needs the maintainer's explicit decision.
 
 ## v0.9.0 (authentication, protected mode, TLS — released)
 
@@ -415,4 +423,5 @@ pending. Details in the CHANGELOG `[0.9.0]` section and the README "Security" se
 | 0.7.0 | Hash, List, Set types; differential tests vs. Redis | ✅ |
 | 0.8.0 | Memory limit (`maxmemory`) with LRU/LFU eviction; AOF format v2 | ✅ |
 | 0.9.0 | Authentication, protected mode, TLS | ✅ |
-| 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | In progress; release awaits approval |
+| 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | ✅ Release commit; tag and GitHub Release pending (maintainer) |
+| after 1.0.0 | — | Nothing planned |

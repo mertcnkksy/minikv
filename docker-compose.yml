@@ -19,7 +19,7 @@
 services:
   minikv:
     build: .
-    image: minikv:0.9.0
+    image: minikv:1.0.0
     container_name: minikv
     ports:
       # Only this machine can connect; publish on another address only with TLS.

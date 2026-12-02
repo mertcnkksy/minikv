@@ -8,8 +8,11 @@ structural changes (new layers, interfaces and data flows).
 
 ## [Unreleased]
 
-_Stabilisation for 1.0.0: final review, stable public API, comparison with Redis, documentation.
-No new features; the version stays 0.9.0 until the release is approved._
+## [1.0.0] - 2026-12-02
+
+_Stable Release: final review, stable public API, comparison with Redis, complete documentation.
+No new features. The public API listed in `docs/API.md` now follows Semantic Versioning, and
+0.9.0 data directories, configurations and command lines work unchanged._
 
 ### Fixed
 
@@ -53,6 +56,11 @@ No new features; the version stays 0.9.0 until the release is approved._
   details moved to `docs/`. Performance figures now come from the Redis comparison.
 - Contributor rules (`AGENTS.md`, `CLAUDE.md`): new commands update `docs/COMMANDS.md`; the stable
   API is locked by `tests/test_public_api.py`; the Redis comparison may use the Redis programs.
+- Durability is documented per failure: a killed MiniKV process loses no acknowledged write under
+  any fsync policy, while a power loss or OS crash loses the writes not yet fsynced — under
+  `everysec` usually about the last second, which is a target and not a guarantee (a busy event
+  loop, a slow or failing `fsync`, or a disk that ignores flushes can make it longer). The README
+  and the `minikv.persistence.aof` docstring no longer say "at most ~1 s".
 
 ## [0.9.0] - 2026-12-02
 
@@ -503,7 +511,8 @@ _Phase 1: Core Database Engine._
   `CommandSpec` in a case-insensitive registry) → `StorageBackend` interface with an
   in-memory implementation. Handlers return wire-format-agnostic responses.
 
-[Unreleased]: https://github.com/mertcnkksy/minikv/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/mertcnkksy/minikv/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/mertcnkksy/minikv/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/mertcnkksy/minikv/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/mertcnkksy/minikv/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/mertcnkksy/minikv/compare/v0.6.0...v0.7.0

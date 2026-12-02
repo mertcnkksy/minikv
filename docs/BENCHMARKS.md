@@ -51,7 +51,7 @@ xychart-beta
 | Item | Value |
 |------|-------|
 | Date | 2026-12-02 |
-| MiniKV | 0.9.0, the `v0.9.0` tag (the later `KEYS` pattern fix does not touch these workloads) |
+| MiniKV | 0.9.0, the `v0.9.0` tag. 1.0.0 changes no server code these workloads use (its fixes concern `KEYS` patterns and the Python client's reply parser), so the results apply to 1.0.0 |
 | Redis | `redis-server` 7.0.15 (Ubuntu package, jemalloc) |
 | Client | `redis-benchmark` 7.0.15 for both servers |
 | Python | CPython 3.13.18 |

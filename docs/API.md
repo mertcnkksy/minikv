@@ -20,7 +20,7 @@ Three levels:
 |------|-------------|
 | `Database(storage=None, registry=None, *, clock=None, memory=None)` | In-memory database. `execute(*command)` runs one command and returns its reply; `execute_line(line)` parses a command line first. Properties: `used_memory` (estimated bytes, maintained while a limit is set), `evicted_keys`, `memory_config` (settable), `clock`. |
 | `MiniKVError` | Base class of every error MiniKV raises for a command, protocol or persistence problem. |
-| `__version__` | The version string, e.g. `"0.9.0"`. |
+| `__version__` | The version string, e.g. `"1.0.0"`. |
 
 Reply values (`minikv.responses`): `SimpleString` (status replies such as `OK`; `.value`), `str`
 (bulk strings), `int`, `None` (nil) and `list`. The constants `OK` and `PONG` are

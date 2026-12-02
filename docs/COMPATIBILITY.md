@@ -9,12 +9,12 @@ replies, the same error texts, the same order of argument checks and the same ty
 
 | Check | What it does | Where it runs |
 |-------|--------------|---------------|
-| Differential tests (`tests/test_redis_differential.py`) | Start a real `redis-server`, send every case to it and to MiniKV, and require identical replies: values, integers, nils, arrays and exact error messages | Locally against Redis 7.0.15; in CI against the runner's Redis (8.0.5 for v0.9.0) |
+| Differential tests (`tests/test_redis_differential.py`) | Start a real `redis-server`, send every case to it and to MiniKV, and require identical replies: values, integers, nils, arrays and exact error messages | Locally against Redis 7.0.15; in CI against the runner's Redis (8.0.5 for v0.9.0 and v1.0.0) |
 | Client compatibility (`tests/test_redis_compat.py`) | `redis-py` and `redis-cli` against MiniKV: data types, binary values, passwords, TLS | Locally (redis-py 8.2.0) and in CI |
 | Manual and benchmark use | `redis-benchmark` drives the comparison in [BENCHMARKS.md](BENCHMARKS.md) | Benchmarks |
 
 The CI compatibility job installs Redis and **fails if any of these tests is skipped**. For
-v0.9.0 it ran 92 tests, all passed. The differential cases cover:
+v1.0.0 it ran 92 tests, all passed. The differential cases cover:
 
 - hand-written edge cases for strings, hashes, lists, sets, expiry, `KEYS`, `TYPE`, `OBJECT`
   and unknown commands, including argument errors and `WRONGTYPE`;

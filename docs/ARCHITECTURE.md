@@ -2,7 +2,7 @@
 
 This page explains how MiniKV is built: the layers, the request path, security, persistence,
 expiry and eviction, and group commit. Every diagram names the real functions in `src/minikv/`
-(as of 0.9.0). For the public, stable part of the code see [API.md](API.md).
+(as of 1.0.0). For the public, stable part of the code see [API.md](API.md).
 
 ## Layers and source layout
 
@@ -297,6 +297,44 @@ went from 5,563 to 16,992 req/s and with a pipeline of 16 from 4,699 to 54,645 r
 one fsync per write. The embedded library has no replies to hold back and keeps syncing after
 every write under `always`. The commit runs on the event-loop thread, so all clients wait while it
 runs, as in Redis.
+
+### Durability: killed process versus power loss
+
+Two different failures are easy to confuse. When **only the MiniKV process dies** (a crash, the
+OOM killer, `kill -9`, `TerminateProcess` on Windows), everything the process handed to the
+operating system survives, because the operating system writes it to disk later. When the
+**operating system or the machine stops** (power loss, kernel panic, a VM being reset), only what
+was already fsynced to the disk survives.
+
+| Failure | `appendfsync always` | `appendfsync everysec` | `appendfsync no` | Snapshots only |
+|---------|----------------------|------------------------|------------------|----------------|
+| MiniKV process killed | No acknowledged write lost | No acknowledged write lost | No acknowledged write lost | Writes since the last snapshot |
+| Power loss, OS crash | No acknowledged write lost, if the disk honours `fsync` | Writes not yet fsynced: **usually about the last second, not a hard bound** | Writes the OS had not yet written back (on Linux with default settings, typically up to about 30 seconds) | Writes since the last snapshot |
+
+The first row holds because, under every policy, the server flushes a write from its own buffer to
+the operating system before it sends the reply (group commit, above). A process test kills the
+server with `SIGKILL`/`TerminateProcess` under each policy and checks that every acknowledged write
+is back after a restart. The second row cannot be tested without cutting the power, and depends on
+the hardware.
+
+Why `everysec`'s "one second" is a target and not a guarantee:
+
+- MiniKV fsyncs once at least one second has passed since the previous fsync, when a write
+  arrives or when the 100 ms maintenance cycle runs. Normally the unsynced window is therefore
+  about 1–1.1 seconds of writes.
+- The fsync and the maintenance cycle run on the event loop. A long command (for example `KEYS`
+  over a large dataset) or a slow disk whose fsync takes seconds delays the next fsync, and the
+  window grows accordingly.
+- If an fsync fails, the error is logged and the fsync is retried every 100 ms; a write whose own
+  append triggers a failing fsync gets an error reply, but writes acknowledged in between stay
+  unsynced until an fsync succeeds.
+- `fsync` only guarantees durability when the storage stack honours it. A disk or virtual disk with
+  a volatile write cache that ignores flush requests can lose more, under every policy.
+- On Windows, a renamed file (snapshot, rewritten log) relies on NTFS journaling, because a
+  directory cannot be fsynced there.
+
+Choose `always` when an acknowledged write must survive a power loss, and accept its cost
+(see [BENCHMARKS.md](BENCHMARKS.md)).
 
 ## Data types
 
