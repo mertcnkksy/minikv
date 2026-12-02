@@ -5,29 +5,29 @@ it at the end of every milestone. Everything below was verified against the sour
 history, test runs and GitHub Actions logs on the date shown; re-check anything that may have
 changed since.
 
-**Last updated:** 2026-12-02 (v0.9.0 — authentication, protected mode and TLS — merged to `main`
-by PR #2 (`7295400`, PR and `main` CI green); release commit `chore: release v0.9.0` prepared on
-`release/v0.9.0` and proposed by a release PR. **The tag `v0.9.0` is not created yet**: the
-maintainer creates and pushes it after approving the release. Check PRs, CI and tags on GitHub
-before continuing.)
+**Last updated:** 2026-12-02 (v0.9.0 released: release PR #3 merged as `22860ed`, annotated tag
+`v0.9.0` → `22860ed` pushed by the maintainer, tag CI 46838260464 green incl. Publish, GHCR
+images `0.9.0`, `0.9`, `latest`. v1.0.0 stabilisation in progress on `feat/v1.0.0-stable`; the
+version stays 0.9.0 until the maintainer approves the 1.0.0 release.)
 
 ## Snapshot
 
 | Item | Value |
 |------|-------|
-| Current version | **0.9.0** (`src/minikv/__init__.py`), set by the release commit on `release/v0.9.0` |
-| Branches | `main` (= `7295400` before the release PR); `release/v0.9.0` (release commit); `feat/v0.9.0-security` (`553174e`, merged by PR #2) and `release/v0.8.0` (`bcf98ca`, merged by PR #1), both still on GitHub |
+| Current version | **0.9.0** (`src/minikv/__init__.py`) |
+| Branches | `main` (= `22860ed` at the start of v1.0.0 work); `feat/v1.0.0-stable` (v1.0.0 stabilisation); merged and kept on GitHub: `release/v0.9.0` (`f554211`, PR #3), `feat/v0.9.0-security` (`553174e`, PR #2), `release/v0.8.0` (`bcf98ca`, PR #1) |
+| v0.9.0 release | PR #3 (https://github.com/mertcnkksy/minikv/pull/3): `0fc411b` chore: release v0.9.0, `f554211` docs fix, merge `22860ed`. CI: PR runs 46836741078 and 46837075345, `main` run 46837363037, tag run 46838260464 — all green on the first attempt; Ubuntu and macOS 1,028 passed / 92 skipped, Windows 1,032 / 92, Redis 8.0.5 compatibility 92 / 0 |
 | v0.9.0 commits | `7295400` merge of PR #2 (https://github.com/mertcnkksy/minikv/pull/2): `aab5849` docs (v0.8.0 state), `43f2a65` auth in the command layer, `f585fdd` TLS config + test-only certs, `4384159` server (sessions, protected mode, TLS listener), `909c74c` client/CLI, `3a7da21` tests, `74bebd9` Docker, `553174e` docs |
 | CI for v0.9.0 | ✅ PR #2 run 46755378063 (macOS job not acquired by a runner on the first attempt — GitHub capacity — green on the single allowed re-run), ✅ `main` run 46758462098 (all jobs green on the first attempt; Publish skipped: no tag). Test counts per job: Ubuntu and macOS (both Python environments) 1,027 passed / 92 skipped, Windows 1,031 / 92 (4 extra `SIGBREAK` cases); skips: Redis tools absent in those jobs, by design; the IPv6 loopback test runs there. Release PR #3 run 46836741078 (release commit `0fc411b`): Ubuntu and macOS 1,028 / 92, Windows 1,032 / 92, compatibility 92 / 0, Docker smoke test and benchmark green, all on the first attempt; Redis 8.0.5 compatibility 92 passed, 0 skipped; Docker smoke test incl. protected mode, AUTH and TLS passed; benchmark green |
 | Latest commits (0.8.0) | `6885a20` Release v0.8.0 — Memory Management and AOF Reliability (#1) (merge of `ecde24c` chore: release v0.8.0, `b798e55` and `bcf98ca` fix(ci) macOS job), `73b5815` fix: log expired keys and pause expiry while loading the AOF (pushed before written approval; see *Incident log*), `143e30c`, `665ca8e` |
-| Latest tag | `v0.8.0` (annotated) → `6885a20`, created and pushed by the maintainer on 2026-12-02 00:13 +03:00 |
+| Latest tag | `v0.9.0` (annotated, object `182dff3`) → `22860ed`, created and pushed by the maintainer on 2026-12-02. Its tagger e-mail is `github-epostan@ornek.com`, a placeholder from the maintainer's Git configuration (harmless; worth fixing in `git config user.email` before the next tag). `v0.8.0` → `6885a20` |
 | CI for v0.8.0 | ✅ PR #1 run 46741780135, ✅ `main` run 46744364629, ✅ tag run 46746461763 — all jobs green, tag run incl. **Publish**. Test counts per job: Ubuntu and macOS 864 passed / 82 skipped, Windows 868 / 82 (skips: Redis tools absent in those jobs, by design); Redis 8.0.5 compatibility 82 passed, 0 skipped |
 | Earlier CI | `143e30c` ✅ run 46546673749; `73b5815` run 46674794527 (macOS / Python 3.13 never got a runner in 5 attempts; fixed by the single macOS job) |
 | CI on tag `v0.7.0` | ✅ run 46538725463 — all jobs green, including **Publish** |
-| Docker image | `ghcr.io/mertcnkksy/minikv:0.8.0`, `:0.8`, `:latest` (published by tag run 46746461763); 0.9.0 is published by the tag run once `v0.9.0` is pushed |
+| Docker image | `ghcr.io/mertcnkksy/minikv:0.9.0`, `:0.9`, `:latest` (published by tag run 46838260464); `0.8.0`, `0.8` by run 46746461763 |
 | Commands | **55** (`AUTH` added in v0.9.0; 54 in v0.8.0) |
-| Tests | v0.9.0 release commit: **1,119 passed, 1 skipped** locally (Python 3.13, Redis 7.0.15; skip: IPv6 loopback absent in the sandbox) = the 1,119 tests of PR #2 plus one metadata test for the password file in `.gitignore`/`.dockerignore`. v0.8.0: 946 |
-| Release state | v0.9.0: release commit prepared (CHANGELOG date 2026-12-02), **tag pending** (maintainer). v0.8.0 released 2026-12-02 |
+| Tests | v0.9.0: **1,120 tests — 1,119 passed, 1 skipped** locally (Python 3.13, Redis 7.0.15; skip: IPv6 loopback absent in the sandbox): PR #2's 1,119 tests (1,118 passed, 1 skipped) plus one metadata test from the release commit. v0.8.0: 946 |
+| Release state | **v0.9.0 released 2026-12-02** (tag and GHCR images). v1.0.0: in progress, see *Current milestone* |
 
 ## Completed milestones
 
@@ -42,7 +42,7 @@ before continuing.)
 | — | 2026-12-01 | `ec3c4a7` | CI repaired (Docker smoke test TTL, Node 24 actions), MIT license |
 | 0.7.0 | 2026-12-01 | `8546833`, `f763792`, `2c26656`, `1486fbb` | Hash, List, Set types; snapshot v2; differential tests vs. Redis |
 | 0.8.0 | 2026-12-02 (tag) | `665ca8e`, `143e30c`, `73b5815`, `6885a20` | Memory limit with LRU/LFU eviction, `OBJECT`, AOF format v2 with logged expirations, legacy AOF migration |
-| 0.9.0 | 2026-12-02 (release commit; tag pending) | `7295400` (PR #2) + release commit | Password authentication (`AUTH`, `HELLO ... AUTH`), protected mode, TLS, client/CLI/Docker integration |
+| 0.9.0 | 2026-12-02 (tag) | `7295400` (PR #2), `22860ed` (PR #3) | Password authentication (`AUTH`, `HELLO ... AUTH`), protected mode, TLS, client/CLI/Docker integration |
 
 Full Git history (21 commits on `main`): `a5ab82c` initial commit → `e08df7e` → `fad3c77`
 (merge of the GitHub-created repository) → the commits above → `c469921` (CLAUDE.md,
@@ -308,12 +308,10 @@ maintainer must verify the repository and stop on the first failure.
 
 ## Unfinished work
 
-1. **v0.9.0 tag:** the release commit is on `release/v0.9.0` and proposed by a release PR
-   (maintainer's approval of 2026-12-02 covers branch, commit, push, PR, CI and merge). After the
-   merge, the maintainer creates and pushes the annotated tag `v0.9.0` on the merge commit from
-   their machine (tag pushes are blocked for Claude); the tag run publishes the GHCR images
-   `0.9.0`, `0.9`, `latest`. Then record the tag, the tag CI run and the images here.
-   **v1.0.0 work has not started** and waits for the maintainer's approval.
+1. **v1.0.0:** stabilisation, review, Redis benchmark and documentation on
+   `feat/v1.0.0-stable` (see *Current milestone*). The 1.0.0 release commit, the tag and the
+   GitHub Release wait for the maintainer's final approval; the draft release notes are in
+   `docs/releases/v1.0.0.md`.
 2. CI benchmark numbers are single runs on shared runners; the same code measured 1.5–2× apart
    between runs on 2026-12-01 (e.g. memory SET P1 24,027 vs 13,604 req/s). Compare versions only
    with repeated runs on one machine.
@@ -321,7 +319,53 @@ maintainer must verify the repository and stop on the first failure.
 4. Possible later additions (not planned yet): `MEMORY USAGE`, `INFO`, `CONFIG GET/SET`, a lock
    file against two processes on one data directory.
 
-## Current milestone: v0.9.0 — authentication, protected mode, TLS
+## Current milestone: v1.0.0 — stable release
+
+Task of 2026-12-02 (maintainer): stabilise, review, compare with Redis, document. No new
+features, no version bump; branch, commits, push, PR, CI and merge approved for this task; the
+1.0.0 release commit, tag and GitHub Release wait for the maintainer's final approval.
+
+**State:** implemented on `feat/v1.0.0-stable` and proposed to `main` by pull request (check its
+state and CI on GitHub). Version still 0.9.0; CHANGELOG changes under `[Unreleased]`.
+
+- **Review** (protocol and binary safety, pipelining, connection lifecycle, shutdown, TTL and
+  active expiry, memory accounting and eviction, snapshots, AOF replay and rewrite, group commit,
+  legacy AOF migration, authentication bypass, TLS verification, protected mode, secret leaks,
+  Docker, resource cleanup). Read-only review plus targeted experiments; two real bugs found and
+  fixed with regression tests:
+  1. `KEYS` glob matching was a backtracking regex: 13 `*` on a 30-character key took 2 s and
+     grew polynomially, blocking the event loop (Redis' CVE-2022-36021 class). Now atomic groups,
+     O(len × pattern); equivalent to the old translation on 200,000 random cases.
+  2. `ReplyParser` re-parsed incomplete arrays from the start after each chunk (client side):
+     80,000-key `KEYS *` 1.2 s → 0.16 s, linear now.
+  Also verified without finding problems: no password in DEBUG logs on any error path; every
+  fsync policy keeps acknowledged writes when the process is killed (new test); wheel installs
+  with no dependencies and without test keys; all 10 Mermaid diagrams render (mermaid-cli 11; a
+  participant named `Loop` clashed with the `loop` keyword and was renamed).
+- **Coverage gaps closed:** killed-process durability (3 tests), public API lock
+  (`tests/test_public_api.py`), docs consistency (`tests/test_docs.py`), glob reference and
+  pathological patterns, reply-parser chunking, differential `KEYS` cases with many `*`.
+- **Observations, documented, not changed:** a UTF-8 BOM in a password file becomes part of the
+  password; the `everysec` fsync runs on the event loop (Redis uses a background thread); no lock
+  file per data directory; MiniKV's writes without pipelining were faster with AOF `everysec` than
+  with persistence off in 4 of 5 benchmark rounds (not profiled; likely reply batching by group
+  commit).
+- **Benchmark vs. Redis 7.0.15** (`benchmarks/redis_comparison.py`, raw data in
+  `benchmarks/results/redis-comparison-2026-12-02.json`; 2-vCPU VM, CPython 3.13, 5 alternating
+  rounds, 50 clients, 100,000 requests, 32-byte values): MiniKV reaches 15–26 % of Redis'
+  throughput without pipelining and 6–15 % with pipeline 16; p50 ~2 ms vs ~0.2 ms; dataset RSS
+  growth 83 vs 32 MiB. Report: `docs/BENCHMARKS.md`.
+- **Documentation:** README rewritten (1,094 → about 330 lines); new `docs/ARCHITECTURE.md`,
+  `COMMANDS.md`, `COMPATIBILITY.md`, `SECURITY.md`, `BENCHMARKS.md`, `API.md`, and the draft
+  release notes `docs/releases/v1.0.0.md` (not published).
+- **Tests:** **1,164** (1,163 passed, 1 skipped locally: IPv6) = the 1,120 of v0.9.0 + 44 new.
+  Byte-compile, `git diff --check`, version checks and the wheel install pass. The Docker smoke
+  test runs only in CI (no Docker daemon in the sandbox; Dockerfile and CLI unchanged).
+- **Next:** after the PR is merged and `main` CI is green, the maintainer decides on the 1.0.0
+  release: release commit (version 1.0.0 everywhere, CHANGELOG `[1.0.0]`, README status, the
+  release notes' CI links), tag `v1.0.0` from their machine, GitHub Release from the draft.
+
+## v0.9.0 (authentication, protected mode, TLS — released)
 
 Scope agreed with the maintainer on 2026-12-02: `requirepass`-style authentication (`AUTH`,
 `HELLO ... AUTH`), protected mode on by default, TLS with the standard `ssl` module, client /
@@ -370,5 +414,5 @@ pending. Details in the CHANGELOG `[0.9.0]` section and the README "Security" se
 | 0.1.0–0.6.0 | Core, expiry, server, persistence, Docker/CI, group commit | ✅ |
 | 0.7.0 | Hash, List, Set types; differential tests vs. Redis | ✅ |
 | 0.8.0 | Memory limit (`maxmemory`) with LRU/LFU eviction; AOF format v2 | ✅ |
-| 0.9.0 | Authentication, protected mode, TLS | ✅ Release commit; tag pending (maintainer) |
-| 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | Planned |
+| 0.9.0 | Authentication, protected mode, TLS | ✅ |
+| 1.0.0 | Stable API, performance report against Redis (with Mermaid charts), full documentation | In progress; release awaits approval |

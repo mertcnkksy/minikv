@@ -135,6 +135,39 @@ def test_real_process_restart_keeps_data(tmp_path: Path, options: list[str]) -> 
         kill_if_running(process)
 
 
+@pytest.mark.parametrize("fsync", ["always", "everysec", "no"])
+def test_acknowledged_writes_survive_a_killed_process(tmp_path: Path, fsync: str) -> None:
+    """No graceful shutdown: the process is killed (SIGKILL / TerminateProcess).
+
+    Every write the client got a reply for must be in the append-only file, because the server
+    hands each write to the operating system before replying, whatever the fsync policy. A power
+    loss could still cost the writes not yet fsynced under ``everysec`` and ``no``; killing the
+    process cannot.
+    """
+    port = free_port()
+    options = ["--appendonly", "--appendfsync", fsync, "--save", ""]
+    process = _start_process(port, tmp_path, *options)
+    try:
+        client = _wait_ready(port)
+        client.pipeline([["SET", f"key:{i}", f"value:{i}"] for i in range(500)])
+        assert client.execute("INCRBY", "counter", "500") == 500
+        assert client.execute("RPUSH", "list", *[str(i) for i in range(100)]) == 100
+        client.close()
+        process.kill()  # immediately: no shutdown handler runs
+        process.wait(timeout=10)
+
+        process = _start_process(port, tmp_path, *options)
+        client = _wait_ready(port)
+        assert client.execute("DBSIZE") == 502
+        assert client.execute("GET", "key:499") == "value:499"
+        assert client.execute("GET", "counter") == "500"
+        assert client.execute("LLEN", "list") == 100
+        client.close()
+        _stop(process)
+    finally:
+        kill_if_running(process)
+
+
 def test_corrupted_data_prevents_startup(tmp_path: Path) -> None:
     (tmp_path / "dump.mkv").write_bytes(b"not a snapshot at all, sorry")
     process = _start_process(free_port(), tmp_path)

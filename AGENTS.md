@@ -178,8 +178,8 @@ python benchmarks/run_benchmarks.py --requests 5000
 2. Add a `CommandSpec` with the correct Redis-style arity (count includes the command name;
    negative means "at least").
 3. Add tests covering success, edge cases, invalid input, and wrong arity.
-4. Update the command tables in `README.md`, the expected names in `tests/test_registry.py`,
-   and `CHANGELOG.md`.
+4. Update `docs/COMMANDS.md` (checked against the registry by `tests/test_docs.py`), the
+   expected names in `tests/test_registry.py`, and `CHANGELOG.md`.
 
 ## Code Style
 
@@ -210,9 +210,14 @@ python benchmarks/run_benchmarks.py --requests 5000
 - Version strings outside `src/minikv/__init__.py` (Dockerfile label, Compose image tag,
   CHANGELOG heading, README status) are checked by `tests/test_project_metadata.py`; update them
   together when releasing.
-- Performance figures in the README must state how they were measured (tool, requests,
-  clients, pipeline, environment) and be described as indicative.
-- Benchmark code must not require tools beyond the standard library and MiniKV.
+- Performance figures in the README and `docs/` must state how they were measured (tool,
+  requests, clients, pipeline, environment) and be described as indicative.
+- Benchmark code must not require Python packages beyond the standard library and MiniKV. The
+  Redis comparison (`benchmarks/redis_comparison.py`) also needs the `redis-server` and
+  `redis-benchmark` programs, like the differential tests; keep its raw results in
+  `benchmarks/results/`.
+- The stable public API is listed in `docs/API.md` and locked by `tests/test_public_api.py`;
+  changing it is a deliberate decision recorded in the CHANGELOG, not a side effect.
 
 ## Git Safety and Permissions
 

@@ -8,6 +8,52 @@ structural changes (new layers, interfaces and data flows).
 
 ## [Unreleased]
 
+_Stabilisation for 1.0.0: final review, stable public API, comparison with Redis, documentation.
+No new features; the version stays 0.9.0 until the release is approved._
+
+### Fixed
+
+- `KEYS` with a pattern of many `*` could block the server for seconds to hours: patterns were
+  translated into regular expressions such as `.*a.*a.*a...b`, whose backtracking grows
+  polynomially (13 `*` on one 30-character key took 2 seconds, and every further `*` multiplied
+  it), and `KEYS` runs on the event loop, so every client waited. The segments between `*` are now
+  matched lazily inside atomic groups, which keeps matching at O(key length × pattern length)
+  (the same case takes 0.1 ms) without changing which keys match: checked against the previous
+  translation on 200,000 random cases and against a reference matcher in the test suite. Redis
+  fixed the same class of problem as CVE-2022-36021.
+- `MiniKVClient` (and so `minikv connect` and `minikv benchmark`) parsed an incomplete array
+  reply again from the start after every received chunk, so a large reply cost quadratic time:
+  `KEYS *` over 80,000 keys took 1.2 s, and a million keys would have taken minutes. Completed
+  elements of a top-level array are now kept between chunks; the same reply takes 0.16 s and
+  time grows linearly. The server was not affected.
+- README: the `serve` options table was split in two by a blank line, so the security options were
+  shown as plain text, and the architecture section repeated the hash, list and set tables.
+
+### Added
+
+- Documentation in `docs/`: `ARCHITECTURE.md` (request path, connection security, persistence
+  and recovery, expiry and eviction, group commit — with Mermaid diagrams that name the real
+  functions), `COMMANDS.md` (all 55 commands with arity, flags and replies), `COMPATIBILITY.md`,
+  `SECURITY.md` (threat model, Docker secret permissions), `BENCHMARKS.md` and `API.md` (stable,
+  provisional and internal API; CLI, exit codes and file formats), and draft release notes for
+  1.0.0 in `docs/releases/v1.0.0.md`.
+- `benchmarks/redis_comparison.py`: MiniKV against a real Redis on the same machine with
+  `redis-benchmark` (`SET`, `GET`, `INCR`, `HSET`/`HGET`, `LPUSH`/`LPOP`, `SADD`/`SISMEMBER`;
+  pipeline 1 and 16; persistence off, AOF `everysec`, AOF `always`; RSS and dataset memory;
+  alternating rounds), with the raw results of 5 rounds in `benchmarks/results/`.
+- Tests: acknowledged writes survive a killed server process (`SIGKILL`/`TerminateProcess`) under
+  every fsync policy; the stable public API (names, constructor parameters, enumerations, CLI
+  defaults); `docs/COMMANDS.md` against the command registry and every relative link and anchor in
+  the documentation; glob matching against a reference matcher and with pathological patterns;
+  differential `KEYS` cases with many `*` against Redis.
+
+### Changed
+
+- `README.md` rewritten as the project's front page (about a third of its former length); the
+  details moved to `docs/`. Performance figures now come from the Redis comparison.
+- Contributor rules (`AGENTS.md`, `CLAUDE.md`): new commands update `docs/COMMANDS.md`; the stable
+  API is locked by `tests/test_public_api.py`; the Redis comparison may use the Redis programs.
+
 ## [0.9.0] - 2026-12-02
 
 _Authentication, Protected Mode and TLS._
