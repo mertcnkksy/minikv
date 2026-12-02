@@ -16,9 +16,10 @@ event loop, protocol, expiry, eviction, durability, security — in readable, fu
 thoroughly tested Python. It is not a drop-in Redis replacement, it is far slower than Redis (see
 [benchmarks](docs/BENCHMARKS.md)), and it is not intended for production use.
 
-> **Status:** `v0.9.0` — the last feature release before 1.0: password authentication,
-> protected mode and TLS on top of four data types, persistence, a memory limit with LRU/LFU
-> eviction and group commit. Its security features are tested but have not been audited.
+> **Status:** `v1.0.0` — the stable release and the last planned milestone: a stable public
+> API, a measured comparison with Redis and complete documentation, on top of four data types,
+> persistence, a memory limit with LRU/LFU eviction, group commit, authentication and TLS. Its
+> security features are tested but have not been audited.
 
 ## Highlights
 
@@ -195,14 +196,17 @@ redis-cli -p 6380 --tls --cacert ca.pem --askpass
 | Mechanism | Option | Guarantee |
 |-----------|--------|-----------|
 | Snapshots (`dump.mkv`) | `--save "3600 1 300 100 60 10000"` (default), `SAVE`, `BGSAVE` | Point in time; writes since the last snapshot are lost in a crash |
-| Append-only file | `--appendonly --appendfsync everysec` | At most ~1 s of writes lost on power loss; none when only the MiniKV process dies |
-| | `--appendfsync always` | Every acknowledged write is on disk (group commit keeps it fast) |
+| Append-only file | `--appendonly --appendfsync everysec` | If only the MiniKV process dies (crash, `kill -9`): no acknowledged write lost. On power loss or an OS crash: usually about the last second of writes — a target, not a guarantee |
+| | `--appendfsync always` | Every acknowledged write is fsynced before the reply (group commit keeps it fast); survives power loss if the disk honours `fsync` |
 
 The append-only file wins at start-up when it exists. Relative expiry is logged as absolute time,
 expired keys are logged as `DEL`, and loading never expires anything, so a replay always
 reproduces the last state. Files are written atomically and checksummed; a log whose last command
 was cut off by a crash is repaired, and corruption elsewhere stops the server instead of losing
 data silently. Files of MiniKV 0.7.0 and earlier are analysed and converted with a backup.
+What each policy keeps after a killed process versus a power loss, and why `everysec`'s second
+is not a hard bound, is spelled out in
+[ARCHITECTURE.md](docs/ARCHITECTURE.md#durability-killed-process-versus-power-loss).
 [ARCHITECTURE.md](docs/ARCHITECTURE.md#3-persistence-snapshots-append-only-file-and-recovery)
 has the details and the file formats.
 
@@ -239,10 +243,11 @@ clock. The [architecture guide](docs/ARCHITECTURE.md) walks through each flow wi
 
 ## Performance
 
-MiniKV and Redis 7.0.15 measured on the same 2-vCPU machine with the same `redis-benchmark`
-load (50 clients, 32-byte values), persistence off; medians of 5 alternating rounds:
+MiniKV (the 0.9.0 server, unchanged in 1.0.0 for these workloads) and Redis 7.0.15 measured on
+the same 2-vCPU machine with the same `redis-benchmark` load (50 clients, 32-byte values),
+persistence off; medians of 5 alternating rounds:
 
-| Workload | MiniKV 0.9.0 | Redis 7.0.15 | MiniKV / Redis |
+| Workload | MiniKV | Redis 7.0.15 | MiniKV / Redis |
 |----------|-------------:|-------------:|---------------:|
 | `SET`, no pipelining | 22,300 req/s (p99 4.4 ms) | 138,900 req/s (p99 0.6 ms) | 16 % |
 | `GET`, no pipelining | 24,900 req/s (p99 4.0 ms) | 133,300 req/s (p99 0.7 ms) | 19 % |
@@ -314,7 +319,7 @@ Container Registry.
 | 0.7.0 | ✅ Hash, List and Set data types, differential tests vs. Redis |
 | 0.8.0 | ✅ Memory limit (`maxmemory`) with LRU/LFU eviction; AOF v2 |
 | 0.9.0 | ✅ Authentication, protected mode and TLS |
-| 1.0.0 | 🚧 Stable API, performance report against Redis, full documentation |
+| 1.0.0 | ✅ Stable API, performance report against Redis, full documentation |
 
 ## Contributing
 

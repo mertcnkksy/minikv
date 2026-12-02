@@ -9,8 +9,10 @@ later moment reproduces the same dataset.
 Durability is controlled by the fsync policy, mirroring Redis' ``appendfsync``:
 
 * ``always`` - ``fsync`` after every write. Safest, slowest.
-* ``everysec`` - ``fsync`` at most once per second. At most ~1 s of writes
-  can be lost on power failure. The default.
+* ``everysec`` - ``fsync`` once at least a second has passed since the last
+  one. A power failure or OS crash usually loses about the last second of
+  writes, but that is a target, not a bound (see "Durability" in
+  ``docs/ARCHITECTURE.md``). The default.
 * ``no`` - leave flushing to the operating system.
 
 In every mode data reaches the OS before the client gets its reply, so a

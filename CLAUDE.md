@@ -24,8 +24,9 @@ This file holds the rules that rarely change; the current state lives elsewhere.
 
 ## Working with the maintainer
 
-- Maintainer: **mertcnkksy** (GitHub), works on a **Windows PC**. Give shell commands for
-  PowerShell when they must run on their machine (e.g. `.venv\Scripts\activate`).
+- Maintainer: **mertcnkksy** (GitHub), works on **Ubuntu** (since 2026-12-02; earlier on
+  Windows) with the project in `~/minikv`. Give **Bash** commands when they must run on their
+  machine.
 - **Talk to the maintainer in Turkish.** Write code, comments, commit messages and all
   repository documentation in **English**.
 - The project is a **GitHub portfolio project**: clarity, honest claims and verifiable
@@ -48,6 +49,10 @@ project — explicitly **not intended for production use**.
 
 Repository: <https://github.com/mertcnkksy/minikv> · License: MIT · Docker image:
 `ghcr.io/mertcnkksy/minikv`.
+
+**Current release: v1.0.0**, the stable release and the last planned milestone. No further
+development phase is planned; start new work only on the maintainer's explicit decision. The
+public API in `docs/API.md` follows Semantic Versioning.
 
 ## Technology
 
@@ -97,7 +102,7 @@ benchmarks/            # run_benchmarks.py (persistence modes), redis_comparison
                        # results/ (raw JSON of published comparisons)
 scripts/               # docker_smoke_test.sh (end-to-end image test)
 docs/                  # ARCHITECTURE, COMMANDS, COMPATIBILITY, SECURITY, BENCHMARKS, API;
-                       # releases/ (draft release notes)
+                       # releases/ (GitHub Release texts)
 .github/workflows/     # ci.yml
 ```
 

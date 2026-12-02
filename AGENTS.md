@@ -5,7 +5,8 @@ Guidance for AI coding agents (and human contributors) working on MiniKV.
 ## Project Overview
 
 MiniKV is a Redis-inspired, in-memory key-value database written in pure Python 3.12.
-The current release is **v0.9.0** (authentication, protected mode and TLS).
+The current release is **v1.0.0**, the stable release and the last planned milestone
+(stable public API, comparison with Redis, complete documentation).
 The roadmap in `README.md` lists the next versions.
 
 ## Setup and Commands
